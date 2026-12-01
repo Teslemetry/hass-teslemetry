@@ -6,9 +6,11 @@ from unittest.mock import patch
 
 from aiohttp import ClientConnectionError
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
-from homeassistant.components.teslemetry.const import DOMAIN
-from homeassistant.components.teslemetry.logship import (
+from custom_components.teslemetry.const import DOMAIN
+from custom_components.teslemetry.logship import (
     INGEST_KEY,
     OTLP_ENDPOINT,
     TeslemetryLogShipper,
@@ -22,10 +24,7 @@ from homeassistant.core import HomeAssistant
 from . import mock_config_entry, reload_platform, setup_platform
 from .const import UNIQUE_ID
 
-from tests.common import MockConfigEntry
-from tests.test_util.aiohttp import AiohttpClientMocker
-
-COMPONENT_LOGGER = "homeassistant.components.teslemetry"
+COMPONENT_LOGGER = "custom_components.teslemetry"
 LIBRARY_LOGGER = "tesla_fleet_api"
 
 
@@ -79,9 +78,7 @@ async def test_bounded_buffer_drops_oldest(
     caplog.set_level(logging.DEBUG, logger=COMPONENT_LOGGER)
 
     with pytest.MonkeyPatch.context() as monkeypatch:
-        monkeypatch.setattr(
-            "homeassistant.components.teslemetry.logship.MAX_BUFFER_SIZE", 5
-        )
+        monkeypatch.setattr("custom_components.teslemetry.logship.MAX_BUFFER_SIZE", 5)
         log_shipper = TeslemetryLogShipper(hass, UNIQUE_ID)
         await log_shipper.async_acquire(force=True)
         try:
@@ -322,9 +319,7 @@ async def test_export_task_death_warns(
         pytest.MonkeyPatch.context() as monkeypatch,
         patch.object(log_shipper, "_async_flush", side_effect=RuntimeError("loop bug")),
     ):
-        monkeypatch.setattr(
-            "homeassistant.components.teslemetry.logship.FLUSH_INTERVAL", 0
-        )
+        monkeypatch.setattr("custom_components.teslemetry.logship.FLUSH_INTERVAL", 0)
         await log_shipper.async_acquire()
         try:
             with pytest.raises(RuntimeError):
@@ -421,11 +416,11 @@ async def test_integration_logger_name_follows_package(
     """Records from the integration's own LOGGER ship under any package name.
 
     The HACS build logs through ``custom_components.teslemetry``, not the
-    core-shaped ``homeassistant.components.teslemetry``.
+    core-shaped ``custom_components.teslemetry``.
     """
     hacs_logger = logging.getLogger("custom_components.teslemetry")
     caplog.set_level(logging.DEBUG, logger=hacs_logger.name)
-    with patch("homeassistant.components.teslemetry.logship.LOGGER", hacs_logger):
+    with patch("custom_components.teslemetry.logship.LOGGER", hacs_logger):
         log_shipper = TeslemetryLogShipper(hass, UNIQUE_ID)
         await log_shipper.async_acquire(force=force)
     try:

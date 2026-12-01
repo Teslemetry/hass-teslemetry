@@ -23,14 +23,11 @@ from tesla_fleet_api.tesla.powerwall import PowerwallConnectionError
 from tesla_fleet_api.tesla.vehicle.bluetooth import VehicleBluetooth
 from teslemetry_stream import Signal
 
+from custom_components.teslemetry.const import DOMAIN, SUBENTRY_TYPE_VEHICLE
+from custom_components.teslemetry.coordinator import LOCAL_STATUS_INTERVAL
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.components.bluetooth.const import UNAVAILABLE_TRACK_SECONDS
 from homeassistant.components.bluetooth.manager import HomeAssistantBluetoothManager
-from homeassistant.components.teslemetry.const import DOMAIN, SUBENTRY_TYPE_VEHICLE
-from homeassistant.components.teslemetry.coordinator import (
-    LOCAL_STATUS_INTERVAL,
-    VEHICLE_INTERVAL,
-)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     ATTR_DEVICE_CLASS,
@@ -49,6 +46,7 @@ from . import (
     assert_entities,
     assert_entities_alt,
     mock_ble_config_entry,
+    refresh_entity,
     setup_ble_platform,
     setup_paired_platform,
     setup_platform,
@@ -85,7 +83,6 @@ async def test_binary_sensor_refresh(
     snapshot: SnapshotAssertion,
     entity_registry: er.EntityRegistry,
     mock_vehicle_data: AsyncMock,
-    freezer: FrozenDateTimeFactory,
     mock_legacy: AsyncMock,
 ) -> None:
     """Tests that the binary sensor entities are correct."""
@@ -94,9 +91,7 @@ async def test_binary_sensor_refresh(
 
     # Refresh
     mock_vehicle_data.return_value = VEHICLE_DATA_ALT
-    freezer.tick(VEHICLE_INTERVAL)
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await refresh_entity(hass, "binary_sensor.test_status")
 
     assert_entities_alt(hass, entry.entry_id, entity_registry, snapshot)
 
@@ -256,7 +251,7 @@ SESSION_ENTITY_ID = "binary_sensor.test_bluetooth_session"
 def mock_ble_vehicle() -> Generator[VehicleBluetooth]:
     """Back the paired vehicle with a real VehicleBluetooth that never signs."""
     vehicle = VehicleBluetooth(MagicMock(), VIN, key=False, keepalive_interval=None)
-    with patch("homeassistant.components.teslemetry.helpers.TeslaBluetooth") as parent:
+    with patch("custom_components.teslemetry.helpers.TeslaBluetooth") as parent:
         parent.return_value.get_private_key = AsyncMock()
         parent.return_value.vehicles.createBluetooth.return_value = vehicle
         yield vehicle
@@ -424,12 +419,8 @@ async def test_bluetooth_session_binary_sensor_without_key(
     entity_registry.async_update_entity(existing.entity_id, name="Garage link")
 
     with (
-        patch(
-            "homeassistant.components.teslemetry.PLATFORMS", [Platform.BINARY_SENSOR]
-        ),
-        patch(
-            "homeassistant.components.teslemetry.helpers.TeslaBluetooth"
-        ) as mock_parent,
+        patch("custom_components.teslemetry.PLATFORMS", [Platform.BINARY_SENSOR]),
+        patch("custom_components.teslemetry.helpers.TeslaBluetooth") as mock_parent,
     ):
         mock_parent.return_value.get_private_key = AsyncMock(
             side_effect=OSError("disk gone")
@@ -455,9 +446,7 @@ async def test_bluetooth_binary_sensors_removed_with_subentry(
     assert entity_registry.async_get(SESSION_ENTITY_ID)
 
     subentry_id = entry.get_subentries_of_type(SUBENTRY_TYPE_VEHICLE)[0].subentry_id
-    with patch(
-        "homeassistant.components.teslemetry.PLATFORMS", [Platform.BINARY_SENSOR]
-    ):
+    with patch("custom_components.teslemetry.PLATFORMS", [Platform.BINARY_SENSOR]):
         assert hass.config_entries.async_remove_subentry(entry, subentry_id)
         await hass.async_block_till_done()
 

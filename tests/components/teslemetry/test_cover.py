@@ -16,6 +16,7 @@ from tesla_fleet_api.exceptions import BluetoothTransportError, InvalidCommand
 from tesla_fleet_api.tesla.vehicle.bluetooth import VehicleBluetooth
 from teslemetry_stream import Signal
 
+from custom_components.teslemetry.const import CONF_VIN, SUBENTRY_TYPE_VEHICLE
 from homeassistant.components.cover import (
     ATTR_CURRENT_POSITION,
     DOMAIN as COVER_DOMAIN,
@@ -25,15 +26,8 @@ from homeassistant.components.cover import (
     CoverService,
     CoverState,
 )
-from homeassistant.components.teslemetry.const import CONF_VIN, SUBENTRY_TYPE_VEHICLE
 from homeassistant.config_entries import ConfigSubentryData
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    CONF_ADDRESS,
-    STATE_UNKNOWN,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import ATTR_ENTITY_ID, CONF_ADDRESS, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -94,13 +88,11 @@ async def ble_cybertruck(
 
     with (
         patch(
-            "homeassistant.components.teslemetry.async_ble_device_from_address",
+            "custom_components.teslemetry.async_ble_device_from_address",
             ble_lookup,
         ),
-        patch(
-            "homeassistant.components.teslemetry.helpers.TeslaBluetooth"
-        ) as mock_parent,
-        patch("homeassistant.components.teslemetry.PLATFORMS", [Platform.COVER]),
+        patch("custom_components.teslemetry.helpers.TeslaBluetooth") as mock_parent,
+        patch("custom_components.teslemetry.PLATFORMS", [Platform.COVER]),
     ):
         mock_parent.return_value.get_private_key = AsyncMock()
         mock_parent.return_value.vehicles.createBluetooth.return_value = (
@@ -252,7 +244,7 @@ async def test_cover_tonneau_services(
         await hass.services.async_call(
             COVER_DOMAIN,
             CoverService.OPEN,
-            {TargetKey.ENTITY_ID: [entity_id]},
+            {ATTR_ENTITY_ID: [entity_id]},
             blocking=True,
         )
         call.assert_called_once_with()
@@ -267,7 +259,7 @@ async def test_cover_tonneau_services(
         await hass.services.async_call(
             COVER_DOMAIN,
             CoverService.STOP,
-            {TargetKey.ENTITY_ID: [entity_id]},
+            {ATTR_ENTITY_ID: [entity_id]},
             blocking=True,
         )
         call.assert_called_once_with()
@@ -282,7 +274,7 @@ async def test_cover_tonneau_services(
         await hass.services.async_call(
             COVER_DOMAIN,
             CoverService.CLOSE,
-            {TargetKey.ENTITY_ID: [entity_id]},
+            {ATTR_ENTITY_ID: [entity_id]},
             blocking=True,
         )
         call.assert_called_once_with()
@@ -423,7 +415,7 @@ async def test_cover_services(
         await hass.services.async_call(
             COVER_DOMAIN,
             CoverService.OPEN,
-            {TargetKey.ENTITY_ID: [entity_id]},
+            {ATTR_ENTITY_ID: [entity_id]},
             blocking=True,
         )
         call.assert_called_once()
@@ -435,7 +427,7 @@ async def test_cover_services(
         await hass.services.async_call(
             COVER_DOMAIN,
             CoverService.CLOSE,
-            {TargetKey.ENTITY_ID: [WINDOWS_ENTITY_ID]},
+            {ATTR_ENTITY_ID: [WINDOWS_ENTITY_ID]},
             blocking=True,
         )
         call.assert_called_once()
@@ -452,7 +444,7 @@ async def test_cover_services(
         await hass.services.async_call(
             COVER_DOMAIN,
             CoverService.OPEN,
-            {TargetKey.ENTITY_ID: [entity_id]},
+            {ATTR_ENTITY_ID: [entity_id]},
             blocking=True,
         )
         call.assert_called_once()
@@ -467,7 +459,7 @@ async def test_cover_services(
         await hass.services.async_call(
             COVER_DOMAIN,
             CoverService.CLOSE,
-            {TargetKey.ENTITY_ID: [entity_id]},
+            {ATTR_ENTITY_ID: [entity_id]},
             blocking=True,
         )
         call.assert_called_once()
@@ -484,7 +476,7 @@ async def test_cover_services(
         await hass.services.async_call(
             COVER_DOMAIN,
             CoverService.OPEN,
-            {TargetKey.ENTITY_ID: [entity_id]},
+            {ATTR_ENTITY_ID: [entity_id]},
             blocking=True,
         )
         call.assert_called_once()
@@ -501,7 +493,7 @@ async def test_cover_services(
         await hass.services.async_call(
             COVER_DOMAIN,
             CoverService.OPEN,
-            {TargetKey.ENTITY_ID: [entity_id]},
+            {ATTR_ENTITY_ID: [entity_id]},
             blocking=True,
         )
         call.assert_called_once()
@@ -513,7 +505,7 @@ async def test_cover_services(
         await hass.services.async_call(
             COVER_DOMAIN,
             CoverService.CLOSE,
-            {TargetKey.ENTITY_ID: [entity_id]},
+            {ATTR_ENTITY_ID: [entity_id]},
             blocking=True,
         )
         call.assert_called_once()
@@ -530,7 +522,7 @@ async def test_cover_services(
         await hass.services.async_call(
             COVER_DOMAIN,
             CoverService.OPEN,
-            {TargetKey.ENTITY_ID: [entity_id]},
+            {ATTR_ENTITY_ID: [entity_id]},
             blocking=True,
         )
         call.assert_called_once()
@@ -542,7 +534,7 @@ async def test_cover_services(
         await hass.services.async_call(
             COVER_DOMAIN,
             CoverService.STOP,
-            {TargetKey.ENTITY_ID: [entity_id]},
+            {ATTR_ENTITY_ID: [entity_id]},
             blocking=True,
         )
         call.assert_called_once()
@@ -554,7 +546,7 @@ async def test_cover_services(
         await hass.services.async_call(
             COVER_DOMAIN,
             CoverService.CLOSE,
-            {TargetKey.ENTITY_ID: [entity_id]},
+            {ATTR_ENTITY_ID: [entity_id]},
             blocking=True,
         )
         call.assert_called_once()
@@ -580,7 +572,7 @@ async def test_cover_command_errors(hass: HomeAssistant, response: dict) -> None
         await hass.services.async_call(
             COVER_DOMAIN,
             CoverService.OPEN,
-            {TargetKey.ENTITY_ID: [WINDOWS_ENTITY_ID]},
+            {ATTR_ENTITY_ID: [WINDOWS_ENTITY_ID]},
             blocking=True,
         )
 
@@ -620,10 +612,10 @@ def mock_ble_vehicle() -> Generator[VehicleBluetooth]:
     """Back the paired vehicle with an in range VehicleBluetooth that never signs."""
     vehicle = VehicleBluetooth(MagicMock(), VIN, key=False, keepalive_interval=None)
     with (
-        patch("homeassistant.components.teslemetry.helpers.TeslaBluetooth") as parent,
+        patch("custom_components.teslemetry.helpers.TeslaBluetooth") as parent,
         # In range, so the router tries Bluetooth before the cloud.
         patch(
-            "homeassistant.components.teslemetry.async_ble_device_from_address",
+            "custom_components.teslemetry.async_ble_device_from_address",
             return_value=MagicMock(),
         ),
     ):
@@ -779,7 +771,7 @@ async def test_cover_command_exception(hass: HomeAssistant) -> None:
         await hass.services.async_call(
             COVER_DOMAIN,
             CoverService.OPEN,
-            {TargetKey.ENTITY_ID: [WINDOWS_ENTITY_ID]},
+            {ATTR_ENTITY_ID: [WINDOWS_ENTITY_ID]},
             blocking=True,
         )
 

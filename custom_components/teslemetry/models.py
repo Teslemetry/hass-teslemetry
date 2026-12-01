@@ -1,0 +1,202 @@
+"""The Teslemetry integration models."""
+
+import asyncio
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from tesla_fleet_api import firmware_at_least
+from tesla_fleet_api.const import Scope
+from tesla_fleet_api.router import VehicleRouter
+from tesla_fleet_api.tesla import EnergySiteRouter
+from tesla_fleet_api.tesla.powerwall import BatteryUnit, battery_units
+from tesla_fleet_api.tesla.vehicle.bluetooth import VehicleBluetooth
+from tesla_fleet_api.teslemetry import EnergySite, Vehicle
+from teslemetry_stream import TeslemetryStream, TeslemetryStreamVehicle
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.storage import Store
+
+from .const import CHARGE_ON_SOLAR_LOWER_LIMIT_DEFAULT, DOMAIN
+from .coordinator import (
+    TeslemetryEnergyHistoryCoordinator,
+    TeslemetryEnergySiteInfoCoordinator,
+    TeslemetryEnergySiteLiveCoordinator,
+    TeslemetryLocalComponentsCoordinator,
+    TeslemetryLocalConfigCoordinator,
+    TeslemetryLocalStatusCoordinator,
+    TeslemetryMetadataCoordinator,
+    TeslemetryVehicleDataCoordinator,
+    TeslemetryWallConnectorTotalsCoordinator,
+)
+
+type TeslemetryConfigEntry = ConfigEntry[TeslemetryData]
+
+STORAGE_VERSION = 1
+
+
+@dataclass
+class TeslemetryData:
+    """Data for the Teslemetry integration."""
+
+    vehicles: list[TeslemetryVehicleData]
+    energysites: list[TeslemetryEnergyData]
+    scopes: list[Scope]
+    stream: TeslemetryStream | None
+    metadata_coordinator: TeslemetryMetadataCoordinator
+    charge_on_solar_store: TeslemetryChargeOnSolarStore | None
+    roadster: TeslemetryRoadsterData | None
+
+
+@dataclass
+class TeslemetryRoadsterData:
+    """In-memory state of the virtual Tesla Roadster vacuum Labs easter egg."""
+
+    device: DeviceInfo
+    battery_level: int = 100
+    # The battery sensor is the only listener
+    _listener: CALLBACK_TYPE | None = None
+
+    @callback
+    def async_add_listener(self, update_callback: CALLBACK_TYPE) -> CALLBACK_TYPE:
+        """Listen for battery level changes."""
+        self._listener = update_callback
+
+        @callback
+        def _remove_listener() -> None:
+            self._listener = None
+
+        return _remove_listener
+
+    @callback
+    def async_set_battery_level(self, battery_level: int) -> None:
+        """Set the battery level and notify the listener."""
+        self.battery_level = battery_level
+        if self._listener is not None:
+            self._listener()
+
+
+@dataclass
+class TeslemetryVehicleData:
+    """Data for a vehicle in the Teslemetry integration."""
+
+    api: Vehicle | VehicleRouter
+    config_entry: TeslemetryConfigEntry
+    coordinator: TeslemetryVehicleDataCoordinator
+    poll: bool
+    stream: TeslemetryStream
+    stream_vehicle: TeslemetryStreamVehicle
+    vin: str
+    firmware: str
+    device: DeviceInfo
+    # Set exactly when the vehicle has a Bluetooth subentry; ble_api is
+    # additionally None when the private key could not be loaded.
+    ble_address: str | None
+    ble_api: VehicleBluetooth | None
+    wakelock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    charge_limit_soc: int | None = None
+    charge_on_solar_lower_limit: int = CHARGE_ON_SOLAR_LOWER_LIMIT_DEFAULT
+    charge_on_solar_enabled: bool | None = None
+    charge_on_solar_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+    @property
+    def polls_charge_limit(self) -> bool:
+        """Whether this vehicle's charge limit comes from polling rather than the stream."""
+        return self.poll or not firmware_at_least(self.firmware, "2024.26")
+
+
+class TeslemetryChargeOnSolarStore:
+    """Persist each vehicle's charge-on-solar settings for the config entry.
+
+    The switch and lower limit number each send both values, and a registry-disabled
+    entity's restore state expires, so the settings are stored independently of them.
+    """
+
+    def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
+        """Initialize the store."""
+        self._store = Store[dict[str, dict[str, Any]]](
+            hass, STORAGE_VERSION, f"{DOMAIN}.charge_on_solar.{entry_id}"
+        )
+        self._data: dict[str, dict[str, Any]] = {}
+
+    async def async_load(self, vehicles: list[TeslemetryVehicleData]) -> None:
+        """Load the stored settings into each vehicle."""
+        self._data = await self._store.async_load() or {}
+        for vehicle in vehicles:
+            if stored := self._data.get(vehicle.vin):
+                vehicle.charge_on_solar_enabled = stored["enabled"]
+                vehicle.charge_on_solar_lower_limit = stored["lower_limit"]
+                vehicle.charge_limit_soc = stored["charge_limit_soc"]
+
+    @callback
+    def async_save(self, vehicle: TeslemetryVehicleData) -> None:
+        """Schedule saving a vehicle's current settings if they changed."""
+        settings = {
+            "enabled": vehicle.charge_on_solar_enabled,
+            "lower_limit": vehicle.charge_on_solar_lower_limit,
+            "charge_limit_soc": vehicle.charge_limit_soc,
+        }
+        if self._data.get(vehicle.vin) == settings:
+            return
+        self._data[vehicle.vin] = settings
+        self._store.async_delay_save(lambda: self._data)
+
+    async def async_remove(self) -> None:
+        """Remove the stored settings."""
+        await self._store.async_remove()
+
+
+@dataclass
+class TeslemetryEnergyData:
+    """Data for an energy site in the Teslemetry integration."""
+
+    api: EnergySite | EnergySiteRouter
+    live_coordinator: TeslemetryEnergySiteLiveCoordinator | None
+    info_coordinator: TeslemetryEnergySiteInfoCoordinator
+    history_coordinator: TeslemetryEnergyHistoryCoordinator | None
+    wall_connector_totals_coordinator: TeslemetryWallConnectorTotalsCoordinator | None
+    id: int
+    device: DeviceInfo
+    # Only sites with a battery/Powerwall can pair for local TEDAPI control.
+    can_local_control: bool
+    subentry_id: str | None
+    # Only set when the site is paired with its local gateway.
+    local_status_coordinator: TeslemetryLocalStatusCoordinator | None = None
+    local_components_coordinator: TeslemetryLocalComponentsCoordinator | None = None
+    local_config_coordinator: TeslemetryLocalConfigCoordinator | None = None
+    # Battery units by DIN, or by serial number for an expansion; None until matched.
+    local_battery_units: dict[str, BatteryUnit] | None = None
+
+    def match_battery_units(self) -> dict[str, BatteryUnit] | None:
+        """Return the battery units of a paired site, matched once the gateway answered.
+
+        The status and components documents refresh on different intervals, so
+        the units are matched once, when both have answered.
+        """
+        status = self.local_status_coordinator
+        components = self.local_components_coordinator
+        if TYPE_CHECKING:
+            assert status
+            assert components
+        if (
+            self.local_battery_units is None
+            and status.last_update_success
+            and components.last_update_success
+        ):
+            self.local_battery_units = {
+                unit_id: unit
+                for unit in battery_units({}, status.data, components.data)
+                if (unit_id := unit.unit_id)
+            }
+        return self.local_battery_units
+
+    def signed_commands_available(self, metadata: dict[str, Any]) -> bool:
+        """Return whether commands Teslemetry signs with its own key can reach the site.
+
+        The cloud can only route them once Teslemetry's key is verified on the
+        gateway, which metadata reports as paired; null means not yet known.
+        """
+        return isinstance(self.api, EnergySiteRouter) or bool(
+            metadata["energy_sites"].get(str(self.id), {}).get("paired")
+        )

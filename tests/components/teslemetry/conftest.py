@@ -11,18 +11,20 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from teslemetry_stream.const import EnergyTotalsEvent, WallConnectorTotalsEvent
 from teslemetry_stream.stream import recursive_match
 
-from homeassistant.components.teslemetry.const import TOKEN_URL
+from custom_components.teslemetry.const import TOKEN_URL
 
 from .const import (
     COMMAND_OK,
     ENERGY_TOTALS,
     ENERGY_TOTALS_DATE,
+    GATEWAY_DIN,
     LIVE_STATUS,
     METADATA,
     METADATA_ENERGY,
     METADATA_LEGACY,
     METADATA_OLD_FIRMWARE,
     POWERWALL_COMPONENTS,
+    POWERWALL_CONFIG,
     POWERWALL_STATUS,
     PRODUCTS,
     PRODUCTS_ENERGY,
@@ -37,7 +39,7 @@ from .const import (
 def mock_setup_entry():
     """Mock Teslemetry async_setup_entry method."""
     with patch(
-        "homeassistant.components.teslemetry.async_setup_entry", return_value=None
+        "custom_components.teslemetry.async_setup_entry", return_value=None
     ) as mock_async_setup_entry:
         yield mock_async_setup_entry
 
@@ -428,7 +430,7 @@ def mock_powerwall_connect() -> Generator[AsyncMock]:
     """Mock the local Powerwall gateway connection."""
     with patch(
         "tesla_fleet_api.tesla.powerwall.PowerwallClient.connect",
-        return_value="GATEWAY-DIN",
+        return_value=GATEWAY_DIN,
     ) as mock_connect:
         yield mock_connect
 
@@ -454,6 +456,16 @@ def mock_powerwall_components() -> Generator[AsyncMock]:
 
 
 @pytest.fixture(autouse=True)
+def mock_powerwall_config() -> Generator[AsyncMock]:
+    """Mock the local Powerwall gateway configuration."""
+    with patch(
+        "tesla_fleet_api.tesla.powerwall.PowerwallClient.get_config",
+        side_effect=lambda: deepcopy(POWERWALL_CONFIG),
+    ) as mock_config:
+        yield mock_config
+
+
+@pytest.fixture(autouse=True)
 def mock_logship_export_loop(request: pytest.FixtureRequest) -> Generator[None]:
     """Keep the log shipper's permanent export loop out of the hass background tasks.
 
@@ -464,7 +476,7 @@ def mock_logship_export_loop(request: pytest.FixtureRequest) -> Generator[None]:
         yield
         return
     with patch(
-        "homeassistant.components.teslemetry.logship.TeslemetryLogShipper._async_export_loop",
+        "custom_components.teslemetry.logship.TeslemetryLogShipper._async_export_loop",
         new=AsyncMock(),
     ):
         yield

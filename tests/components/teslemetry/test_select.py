@@ -6,25 +6,23 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 from tesla_fleet_api.const import EnergyExportMode, EnergyOperationMode
 from tesla_fleet_api.exceptions import InvalidCommand
 from teslemetry_stream.const import Signal
 
+from custom_components.teslemetry.select import HIGH, LEVEL, LOW, MEDIUM, OFF
 from homeassistant.components.select import (
     ATTR_OPTION,
     DOMAIN as SELECT_DOMAIN,
     SERVICE_SELECT_OPTION,
 )
-from homeassistant.components.teslemetry.coordinator import VEHICLE_INTERVAL
-from homeassistant.components.teslemetry.select import HIGH, LEVEL, LOW, MEDIUM, OFF
 from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
-from . import assert_entities, reload_platform, setup_platform
+from . import assert_entities, refresh_entity, reload_platform, setup_platform
 from .const import (
     COMMAND_ERRORS,
     COMMAND_OK,
@@ -121,6 +119,41 @@ async def test_rear_seat_heater_configurations(
         for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id)
     }
     assert (created & ALL_REAR_KEYS) == expected
+
+
+@pytest.mark.parametrize(
+    ("config", "created"),
+    [
+        pytest.param({"car_type": "models"}, False, id="models"),
+        pytest.param({"car_type": "models2"}, False, id="models2"),
+        pytest.param({"car_type": "modelx"}, False, id="modelx"),
+        pytest.param({"car_type": "model3"}, True, id="model3"),
+        pytest.param({"car_type": "tamarind"}, True, id="tamarind"),
+        pytest.param({}, True, id="missing"),
+    ],
+)
+async def test_steering_wheel_heat_level_car_type(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_metadata: AsyncMock,
+    config: dict[str, str],
+    created: bool,
+) -> None:
+    """Older Model S and X never report the steering wheel heat level."""
+    metadata = deepcopy(METADATA)
+    metadata["vehicles"][VEHICLE_VIN]["config"] = config
+    mock_metadata.return_value = metadata
+
+    await setup_platform(hass, [Platform.SELECT])
+
+    assert (
+        entity_registry.async_get_entity_id(
+            SELECT_DOMAIN,
+            "teslemetry",
+            f"{VEHICLE_VIN}-climate_state_steering_wheel_heat_level",
+        )
+        is not None
+    ) is created
 
 
 async def test_select_services(hass: HomeAssistant, mock_vehicle_data) -> None:
@@ -419,8 +452,7 @@ async def _drive_polling(
     data = deepcopy(VEHICLE_DATA_ALT)
     data["response"]["climate_state"]["steering_wheel_heat_level"] = value
     mock_vehicle_data.return_value = data
-    freezer.tick(VEHICLE_INTERVAL)
-    async_fire_time_changed(hass)
+    await refresh_entity(hass, "select.test_steering_wheel_heater")
 
 
 async def _drive_streaming(

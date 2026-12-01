@@ -6,14 +6,16 @@ from typing import Any
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.teslemetry import hacs_issue_registry
-from homeassistant.components.teslemetry.const import DOMAIN
+from custom_components.teslemetry import hacs_issue_registry
+from custom_components.teslemetry.const import DOMAIN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 
 
 def _create_issue(hass: HomeAssistant, issue_id: str, entry_id: str) -> None:
     """Create a repair issue owned by the given config entry."""
+    if hass.config_entries.async_get_entry(entry_id) is None:
+        MockConfigEntry(domain=DOMAIN, entry_id=entry_id).add_to_hass(hass)
     hacs_issue_registry.async_create_issue(
         hass,
         DOMAIN,

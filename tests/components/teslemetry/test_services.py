@@ -18,12 +18,12 @@ from tesla_fleet_api.tesla.powerwall import (
     PowerwallProtocolError,
 )
 
-from homeassistant.components.teslemetry.const import (
+from custom_components.teslemetry.const import (
     CONF_SITE_ID,
     DOMAIN,
     SUBENTRY_TYPE_ENERGY_SITE,
 )
-from homeassistant.components.teslemetry.services import (
+from custom_components.teslemetry.services import (
     TeslemetryService,
     TeslemetryServiceArgument,
 )
@@ -105,10 +105,10 @@ async def _setup_site(
     entry.add_to_hass(hass)
     with (
         patch(
-            "homeassistant.components.teslemetry._async_get_rsa_key_pem",
+            "custom_components.teslemetry._async_get_rsa_key_pem",
             return_value=_TEST_RSA_KEY_PEM,
         ),
-        patch("homeassistant.components.teslemetry.PLATFORMS", []),
+        patch("custom_components.teslemetry.PLATFORMS", []),
     ):
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
