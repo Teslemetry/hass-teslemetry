@@ -4,8 +4,12 @@ from typing import Any, override
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_entry_oauth2_flow
+from homeassistant.loader import async_get_integration
 
-from .const import AUTHORIZE_URL, TOKEN_URL
+from .const import AUTHORIZE_URL, DOMAIN, TOKEN_URL
+
+# Tells the Teslemetry platform this build apart from core, which sends none.
+SOFTWARE_ID = "teslemetry-marketplace"
 
 
 class TeslemetryImplementation(
@@ -49,3 +53,15 @@ class TeslemetryImplementation(
         }
         data.update(super().extra_token_resolve_data)
         return data
+
+    @override
+    async def _token_request(self, data: dict) -> dict:
+        """Identify this build on the code exchange and every token refresh."""
+        integration = await async_get_integration(self.hass, DOMAIN)
+        return await super()._token_request(
+            {
+                **data,
+                "software_id": SOFTWARE_ID,
+                "software_version": str(integration.version),
+            }
+        )
