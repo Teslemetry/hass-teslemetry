@@ -19,7 +19,7 @@ from homeassistant.components.media_player import (
     MediaPlayerServiceArgument,
     MediaPlayerState,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN, Platform, TargetKey
+from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -86,7 +86,7 @@ async def test_media_player_services(
             MEDIA_PLAYER_DOMAIN,
             MediaPlayerService.VOLUME_SET,
             {
-                TargetKey.ENTITY_ID: entity_id,
+                ATTR_ENTITY_ID: entity_id,
                 MediaPlayerServiceArgument.VOLUME_LEVEL: 0.5,
             },
             blocking=True,
@@ -102,7 +102,7 @@ async def test_media_player_services(
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
             MediaPlayerService.MEDIA_PAUSE,
-            {TargetKey.ENTITY_ID: entity_id},
+            {ATTR_ENTITY_ID: entity_id},
             blocking=True,
         )
         state = hass.states.get(entity_id)
@@ -117,7 +117,7 @@ async def test_media_player_services(
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
             MediaPlayerService.MEDIA_PLAY,
-            {TargetKey.ENTITY_ID: entity_id},
+            {ATTR_ENTITY_ID: entity_id},
             blocking=True,
         )
         state = hass.states.get(entity_id)
@@ -131,7 +131,7 @@ async def test_media_player_services(
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
             MediaPlayerService.MEDIA_NEXT_TRACK,
-            {TargetKey.ENTITY_ID: entity_id},
+            {ATTR_ENTITY_ID: entity_id},
             blocking=True,
         )
         state = hass.states.get(entity_id)
@@ -144,7 +144,7 @@ async def test_media_player_services(
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
             MediaPlayerService.MEDIA_PREVIOUS_TRACK,
-            {TargetKey.ENTITY_ID: entity_id},
+            {ATTR_ENTITY_ID: entity_id},
             blocking=True,
         )
         state = hass.states.get(entity_id)
@@ -169,7 +169,7 @@ async def test_media_player_command_errors(hass: HomeAssistant, response: dict) 
             MEDIA_PLAYER_DOMAIN,
             MediaPlayerService.VOLUME_SET,
             {
-                TargetKey.ENTITY_ID: "media_player.test_media_player",
+                ATTR_ENTITY_ID: "media_player.test_media_player",
                 MediaPlayerServiceArgument.VOLUME_LEVEL: 0.5,
             },
             blocking=True,
@@ -193,7 +193,7 @@ async def test_media_player_command_exception(hass: HomeAssistant) -> None:
             MEDIA_PLAYER_DOMAIN,
             MediaPlayerService.VOLUME_SET,
             {
-                TargetKey.ENTITY_ID: "media_player.test_media_player",
+                ATTR_ENTITY_ID: "media_player.test_media_player",
                 MediaPlayerServiceArgument.VOLUME_LEVEL: 0.5,
             },
             blocking=True,
@@ -429,7 +429,7 @@ async def test_streaming_play_while_display_off(
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
             MediaPlayerService.MEDIA_PLAY,
-            {TargetKey.ENTITY_ID: entity_id},
+            {ATTR_ENTITY_ID: entity_id},
             blocking=True,
         )
         call.assert_called_once()

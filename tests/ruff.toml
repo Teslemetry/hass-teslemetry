@@ -1,4 +1,4 @@
-# This extend our general Ruff rules specifically for tests
+# This extends our general Ruff rules specifically for tests
 extend = "../pyproject.toml"
 
 [lint]
@@ -21,15 +21,14 @@ extend-ignore = [
 
 [lint.isort]
 known-first-party = [
+    "custom_components",
     "homeassistant",
     "tests",
-    "script",
 ]
 known-third-party = [
     "syrupy",
     "pytest",
     "probatio",
-    "pylint",
 ]
 forced-separate = [
     "tests",

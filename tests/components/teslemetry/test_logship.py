@@ -6,9 +6,11 @@ from unittest.mock import patch
 
 from aiohttp import ClientConnectionError
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
-from homeassistant.components.teslemetry.const import DOMAIN
-from homeassistant.components.teslemetry.logship import (
+from custom_components.teslemetry.const import DOMAIN
+from custom_components.teslemetry.logship import (
     INGEST_KEY,
     OTLP_ENDPOINT,
     TeslemetryLogShipper,
@@ -22,11 +24,18 @@ from homeassistant.core import HomeAssistant
 from . import mock_config_entry, reload_platform, setup_platform
 from .const import UNIQUE_ID
 
-from tests.common import MockConfigEntry
-from tests.test_util.aiohttp import AiohttpClientMocker
-
-COMPONENT_LOGGER = "homeassistant.components.teslemetry"
+COMPONENT_LOGGER = "custom_components.teslemetry"
 LIBRARY_LOGGER = "tesla_fleet_api"
+
+
+def _reaches_handler(shipper: TeslemetryLogShipper, name: str) -> bool:
+    """Return whether a record logged on the named logger reaches the shipper."""
+    logger: logging.Logger | None = logging.getLogger(name)
+    while logger is not None:
+        if shipper._handler in logger.handlers:
+            return True
+        logger = logger.parent if logger.propagate else None
+    return False
 
 
 @pytest.fixture
@@ -79,9 +88,7 @@ async def test_bounded_buffer_drops_oldest(
     caplog.set_level(logging.DEBUG, logger=COMPONENT_LOGGER)
 
     with pytest.MonkeyPatch.context() as monkeypatch:
-        monkeypatch.setattr(
-            "homeassistant.components.teslemetry.logship.MAX_BUFFER_SIZE", 5
-        )
+        monkeypatch.setattr("custom_components.teslemetry.logship.MAX_BUFFER_SIZE", 5)
         log_shipper = TeslemetryLogShipper(hass, UNIQUE_ID)
         await log_shipper.async_acquire(force=True)
         try:
@@ -211,20 +218,39 @@ async def test_flush_fails_silently_on_connection_error(
     assert len(shipper._buffer) == 0
 
 
+async def test_library_under_integration_logger_ships_once(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A library logging under the integration's logger ships each record once."""
+    nested = f"{COMPONENT_LOGGER}._vendor.tesla_fleet_api"
+    caplog.set_level(logging.DEBUG, logger=nested)
+    log_shipper = TeslemetryLogShipper(hass, UNIQUE_ID)
+    with patch(
+        "custom_components.teslemetry.logship.SHIPPED_LIBRARY_LOGGERS", (nested,)
+    ):
+        await log_shipper.async_acquire(force=True)
+    try:
+        logging.getLogger(nested).debug("ships once")
+        assert len(log_shipper._buffer) == 1
+    finally:
+        log_shipper.async_release(force=True)
+
+
 async def test_attach_detach_refcounting(hass: HomeAssistant) -> None:
     """Handlers stay attached until every acquirer has released."""
     log_shipper = TeslemetryLogShipper(hass, UNIQUE_ID)
 
     await log_shipper.async_acquire()
-    assert log_shipper._handler in logging.getLogger(LIBRARY_LOGGER).handlers
+    assert _reaches_handler(log_shipper, LIBRARY_LOGGER)
 
     # A second config entry acquiring the same shared shipper.
     await log_shipper.async_acquire()
     log_shipper.async_release()
-    assert log_shipper._handler in logging.getLogger(LIBRARY_LOGGER).handlers
+    assert _reaches_handler(log_shipper, LIBRARY_LOGGER)
 
     log_shipper.async_release()
-    assert log_shipper._handler not in logging.getLogger(LIBRARY_LOGGER).handlers
+    assert not _reaches_handler(log_shipper, LIBRARY_LOGGER)
     assert log_shipper._task is None
 
 
@@ -236,7 +262,7 @@ async def test_reload_reattaches_handler_and_export_task(
 
     first_shipper = get_logship(hass)
     assert first_shipper is not None
-    assert first_shipper._handler in logging.getLogger(LIBRARY_LOGGER).handlers
+    assert _reaches_handler(first_shipper, LIBRARY_LOGGER)
     assert first_shipper._task is not None
     assert not first_shipper._task.done()
 
@@ -244,7 +270,7 @@ async def test_reload_reattaches_handler_and_export_task(
 
     second_shipper = get_logship(hass)
     assert second_shipper is not None
-    assert second_shipper._handler in logging.getLogger(LIBRARY_LOGGER).handlers
+    assert _reaches_handler(second_shipper, LIBRARY_LOGGER)
     assert second_shipper._task is not None
     assert not second_shipper._task.done()
 
@@ -300,11 +326,11 @@ async def test_acquire_failure_warns_and_does_not_poison_refcount(
     assert "ClickStack log shipping failed to start" in caplog.text
     assert log_shipper._refcount == 0
     assert not log_shipper._attached
-    assert log_shipper._handler not in logging.getLogger(LIBRARY_LOGGER).handlers
+    assert not _reaches_handler(log_shipper, LIBRARY_LOGGER)
 
     await log_shipper.async_acquire()
     try:
-        assert log_shipper._handler in logging.getLogger(LIBRARY_LOGGER).handlers
+        assert _reaches_handler(log_shipper, LIBRARY_LOGGER)
         assert log_shipper._task is not None
     finally:
         log_shipper.async_release()
@@ -322,9 +348,7 @@ async def test_export_task_death_warns(
         pytest.MonkeyPatch.context() as monkeypatch,
         patch.object(log_shipper, "_async_flush", side_effect=RuntimeError("loop bug")),
     ):
-        monkeypatch.setattr(
-            "homeassistant.components.teslemetry.logship.FLUSH_INTERVAL", 0
-        )
+        monkeypatch.setattr("custom_components.teslemetry.logship.FLUSH_INTERVAL", 0)
         await log_shipper.async_acquire()
         try:
             with pytest.raises(RuntimeError):
@@ -363,7 +387,7 @@ async def test_transient_acquire_failure_then_reload_reattaches(
     assert reload_result is True
     shipper = get_logship(hass)
     assert shipper is not None
-    assert shipper._handler in logging.getLogger(LIBRARY_LOGGER).handlers
+    assert _reaches_handler(shipper, LIBRARY_LOGGER)
     assert shipper._task is not None
     assert not shipper._task.done()
 
@@ -395,17 +419,17 @@ async def test_setup_entry_shares_singleton_across_entries(
     log_shipper = get_logship(hass)
     assert log_shipper is not None
     assert log_shipper.uid == UNIQUE_ID
-    assert log_shipper._handler in logging.getLogger(LIBRARY_LOGGER).handlers
+    assert _reaches_handler(log_shipper, LIBRARY_LOGGER)
 
     await hass.config_entries.async_unload(entry_one.entry_id)
     await hass.async_block_till_done()
     assert get_logship(hass) is log_shipper
-    assert log_shipper._handler in logging.getLogger(LIBRARY_LOGGER).handlers
+    assert _reaches_handler(log_shipper, LIBRARY_LOGGER)
 
     await hass.config_entries.async_unload(entry_two.entry_id)
     await hass.async_block_till_done()
     assert get_logship(hass) is None
-    assert log_shipper._handler not in logging.getLogger(LIBRARY_LOGGER).handlers
+    assert not _reaches_handler(log_shipper, LIBRARY_LOGGER)
 
 
 @pytest.mark.parametrize(
@@ -421,11 +445,11 @@ async def test_integration_logger_name_follows_package(
     """Records from the integration's own LOGGER ship under any package name.
 
     The HACS build logs through ``custom_components.teslemetry``, not the
-    core-shaped ``homeassistant.components.teslemetry``.
+    core-shaped ``custom_components.teslemetry``.
     """
     hacs_logger = logging.getLogger("custom_components.teslemetry")
     caplog.set_level(logging.DEBUG, logger=hacs_logger.name)
-    with patch("homeassistant.components.teslemetry.logship.LOGGER", hacs_logger):
+    with patch("custom_components.teslemetry.logship.LOGGER", hacs_logger):
         log_shipper = TeslemetryLogShipper(hass, UNIQUE_ID)
         await log_shipper.async_acquire(force=force)
     try:

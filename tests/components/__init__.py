@@ -1,1 +1,1 @@
-"""The tests for components."""
+"""Tests for the Teslemetry custom integration."""

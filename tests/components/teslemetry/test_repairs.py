@@ -3,6 +3,8 @@
 import asyncio
 from collections.abc import Awaitable, Callable, Generator
 from copy import deepcopy
+from datetime import timedelta
+import logging
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
@@ -43,9 +45,7 @@ from tesla_fleet_api.tesla.powerwall import (
     PowerwallError,
 )
 
-from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
-from homeassistant.components.repairs import ConfirmRepairFlow, FlowType
-from homeassistant.components.teslemetry.const import (
+from custom_components.teslemetry.const import (
     CONF_LEGACY_GATEWAY,
     CONF_SITE_ID,
     CONF_VIN,
@@ -55,14 +55,13 @@ from homeassistant.components.teslemetry.const import (
     SUBENTRY_TYPE_ENERGY_SITE,
     SUBENTRY_TYPE_VEHICLE,
 )
-from homeassistant.components.teslemetry.coordinator import (
-    METADATA_INTERVAL,
-    VEHICLE_INTERVAL,
-)
-from homeassistant.components.teslemetry.repairs import (
+from custom_components.teslemetry.coordinator import METADATA_INTERVAL
+from custom_components.teslemetry.repairs import (
     BluetoothKeyRepairFlow,
     async_create_fix_flow,
 )
+from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
+from homeassistant.components.repairs import ConfirmRepairFlow, FlowType
 from homeassistant.config_entries import (
     SOURCE_RECONFIGURE,
     ConfigEntryState,
@@ -70,11 +69,11 @@ from homeassistant.config_entries import (
     ConfigSubentryData,
 )
 from homeassistant.const import (
+    ATTR_ENTITY_ID,
     CONF_ADDRESS,
     CONF_HOST,
     CONF_PASSWORD,
     Platform,
-    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -86,6 +85,7 @@ from . import mock_config_entry, setup_paired_platform, setup_platform
 from .const import COMMAND_OK, METADATA, PRODUCTS
 
 VEHICLE_VIN = "LRW3F7EK4NC700000"
+VEHICLE_INTERVAL = timedelta(seconds=60)
 ADDRESS = "AA:BB:CC:DD:EE:FF"
 OTHER_VIN = "LRW3F7EK4NC799999"
 OTHER_ADDRESS = "11:22:33:44:55:66"
@@ -95,6 +95,8 @@ SITE_ID = 123456
 HOST = "192.168.91.1"
 NEW_HOST = "192.168.91.2"
 PASSWORD = "abcde"
+MANUAL_HOST = "192.168.91.3"
+GATEWAY_DIN = "1707000-11-L--TG1234567890AB"
 ENTRY_ID = "01JTESLEMETRYENTRY00000000"
 GATEWAY_ISSUE_ID = f"gateway_not_found_{ENTRY_ID}_{SITE_ID}"
 BLE_KEY_ISSUE_ID = f"{ISSUE_TYPE_BLE_KEY_REJECTED}_{ENTRY_ID}_{VEHICLE_VIN}"
@@ -397,7 +399,7 @@ async def test_ignored_repair_issue_kept_while_valid(
         freezer.tick(METADATA_INTERVAL)
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
-        with patch("homeassistant.components.teslemetry.PLATFORMS", []):
+        with patch("custom_components.teslemetry.PLATFORMS", []):
             await hass.config_entries.async_reload(entry.entry_id)
             await hass.async_block_till_done()
 
@@ -444,7 +446,7 @@ async def test_stale_repair_issues_deleted_on_setup(
             "tesla_fleet_api.teslemetry.Teslemetry.metadata",
             return_value=_metadata_with_issue("key"),
         ),
-        patch("homeassistant.components.teslemetry.PLATFORMS", []),
+        patch("custom_components.teslemetry.PLATFORMS", []),
     ):
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
@@ -627,10 +629,8 @@ async def _setup_ble_vehicles(
 
     # TeslaBluetooth is mocked so no vehicle key file is written.
     with (
-        patch(
-            "homeassistant.components.teslemetry.helpers.TeslaBluetooth"
-        ) as mock_parent,
-        patch("homeassistant.components.teslemetry.PLATFORMS", [Platform.BUTTON]),
+        patch("custom_components.teslemetry.helpers.TeslaBluetooth") as mock_parent,
+        patch("custom_components.teslemetry.PLATFORMS", [Platform.BUTTON]),
     ):
         mock_parent.return_value.get_private_key = AsyncMock()
         mock_parent.return_value.vehicles.createBluetooth.side_effect = (
@@ -648,13 +648,13 @@ async def _press_flash_lights(
 ) -> None:
     """Send a vehicle command with the vehicle's Bluetooth lookup returning ble_device."""
     with patch(
-        "homeassistant.components.teslemetry.async_ble_device_from_address",
+        "custom_components.teslemetry.async_ble_device_from_address",
         return_value=ble_device,
     ):
         await hass.services.async_call(
             BUTTON_DOMAIN,
             ButtonService.PRESS,
-            {TargetKey.ENTITY_ID: entity_id},
+            {ATTR_ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -678,7 +678,7 @@ async def _submit_ble_key_fix_flow(
 ) -> dict[str, Any]:
     """Submit the confirm step with the vehicle's Bluetooth lookup returning ble_device."""
     with patch(
-        "homeassistant.components.teslemetry.async_ble_device_from_address",
+        "custom_components.teslemetry.async_ble_device_from_address",
         return_value=ble_device,
     ):
         return await process_repair_fix_flow(client, flow_id, json={})
@@ -854,7 +854,7 @@ async def test_ble_key_rejected_repair_clears_on_unload(
     """Unloading the entry clears the repair along with the router that raised it."""
     entry, _ = await _raise_ble_key_issue(hass)
 
-    with patch("homeassistant.components.teslemetry.PLATFORMS", [Platform.BUTTON]):
+    with patch("custom_components.teslemetry.PLATFORMS", [Platform.BUTTON]):
         assert await hass.config_entries.async_unload(entry.entry_id)
 
     assert issue_registry.async_get_issue(DOMAIN, BLE_KEY_ISSUE_ID) is None
@@ -870,7 +870,7 @@ async def test_ble_key_rejected_repair_per_entry_for_shared_vehicle(
     )
     await _setup_ble_vehicles(hass, other_entry)
 
-    with patch("homeassistant.components.teslemetry.PLATFORMS", [Platform.BUTTON]):
+    with patch("custom_components.teslemetry.PLATFORMS", [Platform.BUTTON]):
         assert await hass.config_entries.async_unload(other_entry.entry_id)
 
     assert issue_registry.async_get_issue(DOMAIN, BLE_KEY_ISSUE_ID) is not None
@@ -926,18 +926,18 @@ async def test_ble_key_fix_flow_hands_off_to_reconfigure(
     parent.vehicles.createBluetooth.return_value = reconfigure_vehicle
     with (
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_discovered_service_info",
+            "custom_components.teslemetry.config_flow.async_discovered_service_info",
             return_value=[info],
         ),
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_get_ble_parent",
+            "custom_components.teslemetry.config_flow.async_get_ble_parent",
             return_value=parent,
         ),
         patch(
-            "homeassistant.components.teslemetry.async_ble_device_from_address",
+            "custom_components.teslemetry.async_ble_device_from_address",
             return_value=MagicMock(),
         ),
-        patch("homeassistant.components.teslemetry.PLATFORMS", [Platform.BUTTON]),
+        patch("custom_components.teslemetry.PLATFORMS", [Platform.BUTTON]),
     ):
         result = await hass.config_entries.subentries.async_configure(flow_id, {})
         assert result["type"] is FlowResultType.FORM
@@ -990,7 +990,7 @@ async def test_ble_key_fix_flow_no_bluetooth(
     result = await start_repair_fix_flow(client, DOMAIN, BLE_KEY_ISSUE_ID)
 
     with patch(
-        "homeassistant.components.teslemetry.repairs.async_scanner_count",
+        "custom_components.teslemetry.repairs.async_scanner_count",
         return_value=repair_scanners,
     ):
         result = await _submit_ble_key_fix_flow(client, result["flow_id"], ble_device)
@@ -1090,7 +1090,7 @@ async def test_ble_key_fix_flow_disconnects_before_reconfigure(
             wraps=hass.config_entries.subentries.async_init,
         ) as reconfigure,
         # Bound the hung disconnect without waiting out the real timeout.
-        patch("homeassistant.components.teslemetry.repairs.BLE_DISCONNECT_TIMEOUT", 0),
+        patch("custom_components.teslemetry.repairs.BLE_DISCONNECT_TIMEOUT", 0),
     ):
         calls.attach_mock(reconfigure, "reconfigure")
         result = await _submit_ble_key_fix_flow(client, result["flow_id"], MagicMock())
@@ -1208,7 +1208,7 @@ async def test_ble_key_fix_flow_keeps_repair_open(
     result = await start_repair_fix_flow(client, DOMAIN, BLE_KEY_ISSUE_ID)
 
     # Bound the hung handshake without waiting out the real timeout.
-    with patch("homeassistant.components.teslemetry.repairs.BLE_HANDSHAKE_TIMEOUT", 0):
+    with patch("custom_components.teslemetry.repairs.BLE_HANDSHAKE_TIMEOUT", 0):
         result = await _submit_ble_key_fix_flow(client, result["flow_id"], ble_device)
 
     assert result["type"] == FlowResultType.FORM
@@ -1307,7 +1307,7 @@ async def test_ble_key_fix_flow_bluetooth_not_loaded(
     bluetooth_vehicle = bluetooth_vehicles[VEHICLE_VIN]
     client = await hass_client()
     result = await start_repair_fix_flow(client, DOMAIN, BLE_KEY_ISSUE_ID)
-    with patch("homeassistant.components.teslemetry.PLATFORMS", [Platform.BUTTON]):
+    with patch("custom_components.teslemetry.PLATFORMS", [Platform.BUTTON]):
         await lose_bluetooth_router(hass, entry)
     # Losing the router clears the issue, so raise it again to reach the router guard.
     ir.async_create_issue(
@@ -1334,10 +1334,12 @@ def mock_powerwall_client() -> Generator[MagicMock]:
     client = MagicMock()
     client.__aenter__ = AsyncMock(return_value=client)
     client.__aexit__ = AsyncMock(return_value=False)
-    client.connect = AsyncMock(side_effect=PowerwallConnectionError("unreachable"))
+    client.connect = AsyncMock(
+        return_value=GATEWAY_DIN, side_effect=PowerwallConnectionError("unreachable")
+    )
     client.get_status = AsyncMock()
     with patch(
-        "homeassistant.components.teslemetry.helpers.PowerwallClient",
+        "custom_components.teslemetry.helpers.PowerwallClient",
         return_value=client,
     ):
         yield client
@@ -1374,7 +1376,7 @@ async def _setup_entry_with_lost_gateway(
     entry.add_to_hass(hass)
     with (
         patch(FIND_GATEWAY_ADDRESS, new=AsyncMock(return_value=None)),
-        patch("homeassistant.components.teslemetry.PLATFORMS", []),
+        patch("custom_components.teslemetry.PLATFORMS", []),
     ):
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
@@ -1430,9 +1432,7 @@ async def test_gateway_repair_verifies_gateway_1_with_full_password(
     gateway.__aexit__ = AsyncMock(return_value=False)
     gateway.connect = AsyncMock(side_effect=PowerwallConnectionError("unreachable"))
     gateway.get_status = AsyncMock()
-    with patch(
-        "homeassistant.components.teslemetry.helpers.PowerwallClient"
-    ) as mock_client:
+    with patch("custom_components.teslemetry.helpers.PowerwallClient") as mock_client:
         mock_client.legacy_gateway.return_value = gateway
         entry = await _setup_entry_with_lost_gateway(
             hass, {CONF_PASSWORD: "long-wifi-password", CONF_LEGACY_GATEWAY: True}
@@ -1441,6 +1441,7 @@ async def test_gateway_repair_verifies_gateway_1_with_full_password(
         client = await hass_client()
 
         gateway.connect.side_effect = None
+        gateway.connect.return_value = GATEWAY_DIN
         with (
             patch(FIND_GATEWAY_ADDRESS, new=AsyncMock(return_value=NEW_HOST)),
             patch.object(hass.config_entries, "async_schedule_reload"),
@@ -1478,24 +1479,27 @@ async def test_gateway_repair_verifies_gateway_1_with_full_password(
     ],
 )
 @pytest.mark.parametrize(
-    ("connect_error", "status_error", "error"),
+    ("connect_error", "status_error", "error", "expected_log"),
     [
         pytest.param(
             PowerwallConnectionError("unreachable"),
             None,
             "cannot_connect",
+            f"Local Powerwall verify failed at {MANUAL_HOST}: unreachable",
             id="cannot_connect",
         ),
         pytest.param(
             PowerwallAuthenticationError("denied"),
             None,
             "invalid_auth",
+            f"Powerwall at {MANUAL_HOST} rejected the password: denied",
             id="invalid_auth",
         ),
         pytest.param(
             None,
             PowerwallAuthenticationError("unapproved"),
             "key_not_approved",
+            "Powerwall rejected the signed read: unapproved",
             id="key_not_approved",
         ),
     ],
@@ -1504,15 +1508,18 @@ async def test_gateway_repair_manual_address(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     issue_registry: ir.IssueRegistry,
+    caplog: pytest.LogCaptureFixture,
     mock_powerwall_client: MagicMock,
     lookup_result: list[str | None] | Exception,
     expected_default: str,
     lookup_errors: dict[str, str],
-    connect_error: PowerwallError | None,
+    connect_error: Exception | None,
     status_error: PowerwallError | None,
     error: str,
+    expected_log: str,
 ) -> None:
     """The fix flow asks for the address when the cloud lookup cannot fix it."""
+    caplog.set_level(logging.DEBUG, logger="custom_components.teslemetry")
     entry = await _setup_entry_with_lost_gateway(hass)
     client = await hass_client()
 
@@ -1527,11 +1534,12 @@ async def test_gateway_repair_manual_address(
     mock_powerwall_client.connect.side_effect = connect_error
     mock_powerwall_client.get_status.side_effect = status_error
     result = await process_repair_fix_flow(
-        client, result["flow_id"], json={CONF_HOST: "192.168.91.3"}
+        client, result["flow_id"], json={CONF_HOST: MANUAL_HOST}
     )
     assert result["type"] == FlowResultType.FORM
     assert result["errors"] == {"base": error}
-    assert _host_default(result) == "192.168.91.3"
+    assert _host_default(result) == MANUAL_HOST
+    assert expected_log in caplog.text
 
     mock_powerwall_client.connect.side_effect = None
     mock_powerwall_client.get_status.side_effect = None
@@ -1557,7 +1565,7 @@ async def test_gateway_repair_key_load_failure_aborts(
     client = await hass_client()
 
     with patch(
-        "homeassistant.components.teslemetry.repairs._async_get_rsa_key_pem",
+        "custom_components.teslemetry.repairs._async_get_rsa_key_pem",
         side_effect=PrivateKeyError("malformed", "Not a valid PEM private key"),
     ):
         result = await start_repair_fix_flow(client, DOMAIN, GATEWAY_ISSUE_ID)

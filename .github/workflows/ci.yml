@@ -1,0 +1,84 @@
+name: "CI"
+
+# yamllint disable-line rule:truthy
+on:
+  push:
+    branches:
+      - "main"
+      - "release-*"
+  pull_request:
+
+concurrency:
+  group: "ci-${{ github.workflow }}-${{ github.head_ref || github.run_id }}"
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  hacs:
+    name: "HACS validation"
+    runs-on: "ubuntu-latest"
+    steps:
+      - uses: "hacs/action@d556e736723344f83838d08488c983a15381059a" # 22.5.0
+        with:
+          category: "integration"
+          comment: "false"
+
+  test:
+    name: "Lint and test"
+    runs-on: "ubuntu-latest"
+    steps:
+      - uses: "actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0" # v7.0.0
+        with:
+          persist-credentials: false
+
+      - uses: "astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39" # v8.2.0
+        with:
+          enable-cache: false
+
+      - name: "Install dependencies"
+        # Tests run on the Home Assistant release hacs.json names as the floor,
+        # which requirements_test.txt pins through pytest-homeassistant.
+        run: |
+          uv venv venv --python "$(cat .python-version)"
+          . venv/bin/activate
+          uv pip install -r requirements_test.txt \
+            $(jq -r '.requirements[]' custom_components/teslemetry/manifest.json)
+          floor=$(jq -r .homeassistant hacs.json)
+          python -c "import homeassistant.const as c, sys; sys.exit(c.__version__ != '$floor')" \
+            || { echo "requirements_test.txt does not pin the hacs.json floor $floor"; exit 1; }
+
+      - name: "Ruff"
+        run: |
+          . venv/bin/activate
+          ruff check .
+          ruff format --check .
+
+      - name: "Translations are compiled"
+        run: |
+          . venv/bin/activate
+          python scripts/translations.py --check
+
+      - name: "Pytest"
+        run: |
+          . venv/bin/activate
+          python -m pytest -n auto tests
+
+      - name: "Build the release zip"
+        run: |
+          . venv/bin/activate
+          scripts/build.sh 0.0.0 "$RUNNER_TEMP/teslemetry.zip"
+          mkdir -p "$RUNNER_TEMP/built/custom_components/teslemetry"
+          unzip -q "$RUNNER_TEMP/teslemetry.zip" -d "$RUNNER_TEMP/built/custom_components/teslemetry"
+
+      - name: "Smoke test the zip"
+        run: |
+          . venv/bin/activate
+          scripts/smoke.sh "$RUNNER_TEMP/teslemetry.zip"
+
+      - name: "hassfest on the zip"
+        # The source manifest pins tesla-fleet-api for development; the zip
+        # vendors it, and the zip is what Home Assistant installs.
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/built:/github/workspace" ghcr.io/home-assistant/hassfest

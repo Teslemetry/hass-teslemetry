@@ -12,6 +12,14 @@ from syrupy.assertion import SnapshotAssertion
 from tesla_fleet_api.exceptions import InvalidCommand
 from teslemetry_stream import Signal
 
+from custom_components.teslemetry.const import DOMAIN, LABS_CHARGE_ON_SOLAR_FEATURE
+from custom_components.teslemetry.coordinator import (
+    ENERGY_CONFIG_INTERVAL,
+    METADATA_INTERVAL,
+)
+from custom_components.teslemetry.number import (
+    TeslemetryChargeOnSolarLowerLimitNumberEntity,
+)
 from homeassistant.components.labs import async_update_preview_feature
 from homeassistant.components.number import (
     ATTR_VALUE,
@@ -19,25 +27,28 @@ from homeassistant.components.number import (
     SERVICE_SET_VALUE,
 )
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SERVICE_TURN_ON
-from homeassistant.components.teslemetry.const import (
-    DOMAIN,
-    LABS_CHARGE_ON_SOLAR_FEATURE,
-)
-from homeassistant.components.teslemetry.coordinator import VEHICLE_INTERVAL
-from homeassistant.components.teslemetry.number import (
-    TeslemetryChargeOnSolarLowerLimitNumberEntity,
-)
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 
-from . import assert_entities, mock_config_entry, reload_platform, setup_platform
+from . import (
+    assert_entities,
+    mock_config_entry,
+    refresh_entity,
+    reload_platform,
+    setup_paired_platform,
+    setup_platform,
+)
 from .const import (
     COMMAND_ERRORS,
     COMMAND_OK,
+    CONFIG_JSON_APPLIED,
+    CONFIG_JSON_NOT_APPLIED,
+    METADATA,
     METADATA_NOSCOPE,
+    SITE_INFO,
     VEHICLE_DATA,
     VEHICLE_DATA_ALT,
     VIN,
@@ -48,6 +59,14 @@ async def _async_enable_charge_on_solar_preview_feature(hass: HomeAssistant) -> 
     """Enable the Teslemetry charge-on-solar preview feature."""
     assert await async_setup_component(hass, "labs", {})
     await async_update_preview_feature(hass, DOMAIN, LABS_CHARGE_ON_SOLAR_FEATURE, True)
+
+
+SITE_ID = 123456
+GRID_LIMIT_ENTITY_IDS = (
+    "number.energy_site_grid_export_limit",
+    "number.energy_site_grid_import_limit",
+    "switch.energy_site_solar_curtailment",
+)
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -271,7 +290,6 @@ async def test_charge_on_solar_lower_limit_capped_by_charge_limit(
 
 async def test_charge_on_solar_lower_limit_capped_by_charge_limit_polling(
     hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
     mock_vehicle_data: AsyncMock,
     mock_legacy: AsyncMock,
 ) -> None:
@@ -293,9 +311,7 @@ async def test_charge_on_solar_lower_limit_capped_by_charge_limit_polling(
     lowered_data = deepcopy(VEHICLE_DATA)
     lowered_data["response"]["charge_state"]["charge_limit_soc"] = 50
     mock_vehicle_data.return_value = lowered_data
-    freezer.tick(VEHICLE_INTERVAL)
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await refresh_entity(hass, "number.test_charge_limit")
 
     state = hass.states.get("number.test_charge_on_solar_lower_limit")
     assert state is not None
@@ -306,7 +322,6 @@ async def test_charge_on_solar_lower_limit_capped_by_charge_limit_polling(
 @pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_old_firmware")
 async def test_charge_on_solar_lower_limit_old_firmware_follows_polled_charge_limit(
     hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test a stream-only vehicle on pre-streaming firmware is capped by the polled charge limit."""
     await _async_enable_charge_on_solar_preview_feature(hass)
@@ -330,9 +345,7 @@ async def test_charge_on_solar_lower_limit_old_firmware_follows_polled_charge_li
             blocking=True,
         )
 
-    freezer.tick(VEHICLE_INTERVAL)
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await refresh_entity(hass, "number.test_charge_limit")
 
     assert hass.states.get("number.test_charge_limit").state == "80"
     state = hass.states.get("number.test_charge_on_solar_lower_limit")
@@ -525,7 +538,7 @@ async def test_charge_on_solar_lower_limit_uses_stored_state_when_switch_disable
     )
 
     with patch(
-        "homeassistant.components.teslemetry.PLATFORMS",
+        "custom_components.teslemetry.PLATFORMS",
         [Platform.SWITCH, Platform.NUMBER],
     ):
         await hass.config_entries.async_setup(entry.entry_id)
@@ -958,3 +971,205 @@ async def test_charge_on_solar_unknown_polled_charge_limit(
             lower_charge_limit=20,
             upper_charge_limit=None,
         )
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "method", "value", "expected_state"),
+    [
+        pytest.param(
+            "number.energy_site_grid_export_limit",
+            "set_export_limit",
+            5.5,
+            "5.5",
+            id="export",
+        ),
+        pytest.param(
+            "number.energy_site_grid_import_limit",
+            "set_import_limit",
+            14,
+            "14.0",
+            id="import",
+        ),
+    ],
+)
+async def test_grid_limit_number_cloud(
+    hass: HomeAssistant,
+    entity_id: str,
+    method: str,
+    value: float,
+    expected_state: str,
+) -> None:
+    """Test a grid limit is sent through Teslemetry for a paired site."""
+    await setup_platform(hass, [Platform.NUMBER])
+
+    with patch(
+        f"tesla_fleet_api.teslemetry.EnergySite.{method}",
+        return_value=CONFIG_JSON_APPLIED,
+    ) as call:
+        await hass.services.async_call(
+            NUMBER_DOMAIN,
+            SERVICE_SET_VALUE,
+            {ATTR_ENTITY_ID: entity_id, ATTR_VALUE: value},
+            blocking=True,
+        )
+    call.assert_awaited_once_with(value)
+    assert hass.states.get(entity_id).state == expected_state
+
+
+@pytest.mark.parametrize(
+    ("export_limit", "import_limit", "export_state", "import_state"),
+    [
+        pytest.param(-5, 14, "5", "14", id="limited"),
+        pytest.param(
+            -1000000000, 1000000000, STATE_UNKNOWN, STATE_UNKNOWN, id="no_limit"
+        ),
+        pytest.param(None, None, STATE_UNKNOWN, STATE_UNKNOWN, id="not_reported"),
+    ],
+)
+async def test_grid_limit_number_value_from_site_info(
+    hass: HomeAssistant,
+    mock_site_info: AsyncMock,
+    export_limit: int | None,
+    import_limit: int | None,
+    export_state: str,
+    import_state: str,
+) -> None:
+    """Test the grid limits show the site_info limits as positive kW."""
+    site_info = deepcopy(SITE_INFO)
+    site_info["response"]["min_site_meter_power_ac"] = export_limit
+    site_info["response"]["max_site_meter_power_ac"] = import_limit
+    mock_site_info.side_effect = None
+    mock_site_info.return_value = site_info
+    await setup_platform(hass, [Platform.NUMBER])
+
+    assert hass.states.get("number.energy_site_grid_export_limit").state == export_state
+    assert hass.states.get("number.energy_site_grid_import_limit").state == import_state
+
+
+@pytest.mark.parametrize(
+    ("subentries", "paired", "created"),
+    [
+        pytest.param(True, False, True, id="local_only"),
+        pytest.param(False, True, True, id="paired_only"),
+        pytest.param(True, True, True, id="local_and_paired"),
+        pytest.param(False, False, False, id="neither"),
+        pytest.param(False, None, False, id="unknown"),
+    ],
+)
+async def test_grid_limit_entities_need_signed_commands(
+    hass: HomeAssistant,
+    subentries: bool,
+    paired: bool | None,
+    created: bool,
+) -> None:
+    """Test grid limit entities exist only when Teslemetry or the local gateway can send them."""
+    metadata = deepcopy(METADATA)
+    metadata["energy_sites"][str(SITE_ID)]["paired"] = paired
+    platforms = [Platform.NUMBER, Platform.SWITCH]
+    with patch("tesla_fleet_api.teslemetry.Teslemetry.metadata", return_value=metadata):
+        if subentries:
+            await setup_paired_platform(hass, platforms)
+        else:
+            await setup_platform(hass, platforms)
+
+    for entity_id in GRID_LIMIT_ENTITY_IDS:
+        assert (hass.states.get(entity_id) is not None) is created
+
+
+async def test_grid_limit_entities_follow_pairing(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test the entry reloads to add grid limit entities once Teslemetry is paired."""
+    metadata = deepcopy(METADATA)
+    metadata["energy_sites"][str(SITE_ID)]["paired"] = False
+    with patch("tesla_fleet_api.teslemetry.Teslemetry.metadata", return_value=metadata):
+        await setup_platform(hass, [Platform.NUMBER, Platform.SWITCH])
+    assert hass.states.get("number.energy_site_grid_export_limit") is None
+
+    with patch("custom_components.teslemetry.PLATFORMS", [Platform.NUMBER]):
+        freezer.tick(METADATA_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get("number.energy_site_grid_export_limit") is not None
+
+
+GRID_LIMIT_PARAMS = [
+    pytest.param(
+        "number.energy_site_grid_export_limit", "set_export_limit", 5.0, id="export"
+    ),
+    pytest.param(
+        "number.energy_site_grid_import_limit", "set_import_limit", 14.0, id="import"
+    ),
+]
+
+
+@pytest.mark.parametrize(("entity_id", "method", "value"), GRID_LIMIT_PARAMS)
+async def test_grid_limit_number_local(
+    hass: HomeAssistant, entity_id: str, method: str, value: float
+) -> None:
+    """Test a grid limit is sent to the local gateway of a site with local control."""
+    await setup_paired_platform(hass, [Platform.NUMBER])
+
+    with (
+        patch(
+            f"tesla_fleet_api.tesla.powerwall.PowerwallEnergySite.{method}",
+            return_value=CONFIG_JSON_APPLIED,
+        ) as local,
+        patch(f"tesla_fleet_api.teslemetry.EnergySite.{method}") as cloud,
+    ):
+        await hass.services.async_call(
+            NUMBER_DOMAIN,
+            SERVICE_SET_VALUE,
+            {ATTR_ENTITY_ID: entity_id, ATTR_VALUE: value},
+            blocking=True,
+        )
+    local.assert_awaited_once_with(value)
+    cloud.assert_not_called()
+    assert hass.states.get(entity_id).state == str(value)
+
+
+@pytest.mark.parametrize(("entity_id", "method", "value"), GRID_LIMIT_PARAMS)
+async def test_grid_limit_number_not_applied(
+    hass: HomeAssistant, entity_id: str, method: str, value: float
+) -> None:
+    """Test a grid limit the gateway did not keep raises and leaves the state alone."""
+    await setup_platform(hass, [Platform.NUMBER])
+    before = hass.states.get(entity_id).state
+
+    with (
+        patch(
+            f"tesla_fleet_api.teslemetry.EnergySite.{method}",
+            return_value=CONFIG_JSON_NOT_APPLIED,
+        ),
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await hass.services.async_call(
+            NUMBER_DOMAIN,
+            SERVICE_SET_VALUE,
+            {ATTR_ENTITY_ID: entity_id, ATTR_VALUE: value},
+            blocking=True,
+        )
+    assert exc_info.value.translation_key == "config_not_applied"
+    assert hass.states.get(entity_id).state == before
+
+
+async def test_grid_limit_number_value_from_local_config(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_powerwall_local_config: AsyncMock,
+) -> None:
+    """Test the grid limits follow the local gateway's config.json."""
+    mock_powerwall_local_config.return_value = {
+        "min_site_meter_power_ac": -3,
+        "max_site_meter_power_ac": 9.5,
+        "on_grid_solar_curtailment_enabled": False,
+    }
+    await setup_paired_platform(hass, [Platform.NUMBER])
+
+    freezer.tick(ENERGY_CONFIG_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get("number.energy_site_grid_export_limit").state == "3"
+    assert hass.states.get("number.energy_site_grid_import_limit").state == "9.5"

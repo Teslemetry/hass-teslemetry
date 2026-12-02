@@ -14,7 +14,12 @@ from homeassistant.components.calendar import (
     CalendarService,
     CalendarServiceArgument,
 )
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform, TargetKey
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    Platform,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -201,7 +206,7 @@ async def test_calendar_events(
         CALENDAR_DOMAIN,
         CalendarService.GET_EVENTS,
         {
-            TargetKey.ENTITY_ID: [entity_id],
+            ATTR_ENTITY_ID: [entity_id],
             CalendarServiceArgument.START_DATE_TIME: dt_util.parse_datetime(
                 "2024-01-01T00:00:00Z"
             ),
@@ -351,7 +356,7 @@ async def test_calendar_invalid_season_data(
         CALENDAR_DOMAIN,
         CalendarService.GET_EVENTS,
         {
-            TargetKey.ENTITY_ID: [ENTITY_BUY],
+            ATTR_ENTITY_ID: [ENTITY_BUY],
             CalendarServiceArgument.START_DATE_TIME: dt_util.parse_datetime(
                 "2024-06-15T00:00:00Z"
             ),
@@ -383,7 +388,7 @@ async def test_calendar_week_crossing_get_events(
         CALENDAR_DOMAIN,
         CalendarService.GET_EVENTS,
         {
-            TargetKey.ENTITY_ID: [ENTITY_BUY],
+            ATTR_ENTITY_ID: [ENTITY_BUY],
             CalendarServiceArgument.START_DATE_TIME: dt_util.parse_datetime(
                 "2024-01-01T00:00:00Z"
             ),
@@ -425,7 +430,7 @@ async def test_calendar_midnight_crossing_local_start(
         CALENDAR_DOMAIN,
         CalendarService.GET_EVENTS,
         {
-            TargetKey.ENTITY_ID: [ENTITY_BUY],
+            ATTR_ENTITY_ID: [ENTITY_BUY],
             CalendarServiceArgument.START_DATE_TIME: start,
             CalendarServiceArgument.END_DATE_TIME: end,
         },
@@ -477,7 +482,7 @@ async def test_calendar_end_of_day_period(
         CALENDAR_DOMAIN,
         CalendarService.GET_EVENTS,
         {
-            TargetKey.ENTITY_ID: [ENTITY_BUY],
+            ATTR_ENTITY_ID: [ENTITY_BUY],
             CalendarServiceArgument.START_DATE_TIME: datetime(
                 2024, 1, 7, 0, 0, 0, tzinfo=tz
             ),

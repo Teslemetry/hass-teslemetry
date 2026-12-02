@@ -8,19 +8,18 @@ emitted record is normalized just like an active one.
 """
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.teslemetry import (
+from custom_components.teslemetry import (
     hacs_migrate_subentry_entities,
     hacs_remove_empty_holder_subentries,
 )
-from homeassistant.components.teslemetry.const import DOMAIN
+from custom_components.teslemetry.const import DOMAIN
 from homeassistant.config_entries import ConfigSubentryData
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import mock_config_entry
-
-from tests.common import MockConfigEntry
 
 # Real upgrades still carry the subentry types the entity-parenting layout
 # created; current main no longer defines them, so the tests use the literals.

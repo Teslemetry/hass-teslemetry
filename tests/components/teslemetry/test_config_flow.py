@@ -1,7 +1,7 @@
 """Test the Teslemetry config flow."""
 
 import asyncio
-from collections.abc import Generator
+from collections.abc import AsyncGenerator, Generator
 from copy import deepcopy
 import logging
 import time
@@ -62,16 +62,7 @@ from tesla_fleet_api.tesla.powerwall import (
 )
 from tesla_fleet_api.teslemetry.energysite import AuthorizedClient, AuthorizedClients
 
-from homeassistant.components.application_credentials import (
-    ClientCredential,
-    async_import_client_credential,
-)
-from homeassistant.components.bluetooth import (
-    BluetoothScanningMode,
-    async_register_scanner,
-)
-from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, SERVICE_PRESS
-from homeassistant.components.teslemetry.const import (
+from custom_components.teslemetry.const import (
     AUTHORIZE_URL,
     CLIENT_ID,
     CONF_LEGACY_GATEWAY,
@@ -83,10 +74,22 @@ from homeassistant.components.teslemetry.const import (
     TOKEN_URL,
     VEHICLE_KEY_FILE,
 )
-from homeassistant.components.teslemetry.coordinator import METADATA_INTERVAL
+from custom_components.teslemetry.coordinator import METADATA_INTERVAL
+from homeassistant.components.application_credentials import (
+    ClientCredential,
+    async_import_client_credential,
+)
+from homeassistant.components.bluetooth import (
+    BluetoothScanningMode,
+    async_register_scanner,
+)
+from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, SERVICE_PRESS
 from homeassistant.config_entries import (
+    SOURCE_DHCP,
+    SOURCE_IGNORE,
     SOURCE_USER,
     ConfigEntryState,
+    ConfigFlowResult,
     ConfigSubentry,
     ConfigSubentryData,
     SubentryFlowResult,
@@ -95,6 +98,7 @@ from homeassistant.const import (
     ATTR_ENTITY_ID,
     CONF_ADDRESS,
     CONF_HOST,
+    CONF_MODE,
     CONF_PASSWORD,
     Platform,
 )
@@ -105,6 +109,7 @@ from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
 )
+from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from homeassistant.setup import async_setup_component
 
 from . import mock_config_entry, setup_platform
@@ -122,7 +127,7 @@ def mock_setup_entry() -> Generator[MagicMock]:
     return a boolean. Retire with the boolean config entry returns shim.
     """
     with patch(
-        "homeassistant.components.teslemetry.async_setup_entry", return_value=True
+        "custom_components.teslemetry.async_setup_entry", return_value=True
     ) as mock_async_setup_entry:
         yield mock_async_setup_entry
 
@@ -828,7 +833,7 @@ async def _setup_account_entry(hass: HomeAssistant) -> MockConfigEntry:
     """Set up an account entry with no vehicle subentry."""
     entry = mock_config_entry()
     entry.add_to_hass(hass)
-    with patch("homeassistant.components.teslemetry.PLATFORMS", []):
+    with patch("custom_components.teslemetry.PLATFORMS", []):
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
     return entry
@@ -842,13 +847,11 @@ async def _setup_paired_entry(
     entry.add_to_hass(hass)
     with (
         patch(
-            "homeassistant.components.teslemetry.async_ble_device_from_address",
+            "custom_components.teslemetry.async_ble_device_from_address",
             return_value=None,
         ),
-        patch(
-            "homeassistant.components.teslemetry.helpers.TeslaBluetooth"
-        ) as mock_parent,
-        patch("homeassistant.components.teslemetry.PLATFORMS", platforms or []),
+        patch("custom_components.teslemetry.helpers.TeslaBluetooth") as mock_parent,
+        patch("custom_components.teslemetry.PLATFORMS", platforms or []),
     ):
         mock_parent.return_value.get_private_key = AsyncMock()
         ble_vehicle = AsyncMock()
@@ -893,11 +896,11 @@ async def test_subentry_pairing_already_whitelisted(hass: HomeAssistant) -> None
 
     with (
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_discovered_service_info",
+            "custom_components.teslemetry.config_flow.async_discovered_service_info",
             return_value=[_discovered_info()],
         ),
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_get_ble_parent",
+            "custom_components.teslemetry.config_flow.async_get_ble_parent",
             return_value=_mock_ble_parent(vehicle),
         ),
         patch.object(hass.config_entries, "async_schedule_reload"),
@@ -926,11 +929,11 @@ async def test_subentry_pairing_duplicate_vin_aborts(hass: HomeAssistant) -> Non
 
     with (
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_discovered_service_info",
+            "custom_components.teslemetry.config_flow.async_discovered_service_info",
             return_value=[_discovered_info()],
         ),
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_get_ble_parent",
+            "custom_components.teslemetry.config_flow.async_get_ble_parent",
             return_value=_mock_ble_parent(vehicle),
         ),
         patch.object(hass.config_entries, "async_schedule_reload"),
@@ -971,11 +974,11 @@ async def test_subentry_pairing_requires_key_approval(hass: HomeAssistant) -> No
 
     with (
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_discovered_service_info",
+            "custom_components.teslemetry.config_flow.async_discovered_service_info",
             return_value=[_discovered_info()],
         ),
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_get_ble_parent",
+            "custom_components.teslemetry.config_flow.async_get_ble_parent",
             return_value=_mock_ble_parent(vehicle),
         ),
         patch.object(hass.config_entries, "async_schedule_reload"),
@@ -1037,11 +1040,11 @@ async def test_subentry_handshake_fails_after_pairing(hass: HomeAssistant) -> No
 
     with (
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_discovered_service_info",
+            "custom_components.teslemetry.config_flow.async_discovered_service_info",
             return_value=[_discovered_info()],
         ),
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_get_ble_parent",
+            "custom_components.teslemetry.config_flow.async_get_ble_parent",
             return_value=_mock_ble_parent(vehicle),
         ),
         patch.object(hass.config_entries, "async_schedule_reload"),
@@ -1095,11 +1098,11 @@ async def _connect_fails_then_pairs(
 
     with (
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_discovered_service_info",
+            "custom_components.teslemetry.config_flow.async_discovered_service_info",
             return_value=[_discovered_info()],
         ),
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_get_ble_parent",
+            "custom_components.teslemetry.config_flow.async_get_ble_parent",
             return_value=_mock_ble_parent(vehicle),
         ),
         patch.object(hass.config_entries, "async_schedule_reload"),
@@ -1248,11 +1251,11 @@ async def test_subentry_authorize_failure(
 
     with (
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_discovered_service_info",
+            "custom_components.teslemetry.config_flow.async_discovered_service_info",
             return_value=[_discovered_info()],
         ),
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_get_ble_parent",
+            "custom_components.teslemetry.config_flow.async_get_ble_parent",
             return_value=_mock_ble_parent(vehicle),
         ),
     ):
@@ -1312,11 +1315,11 @@ async def test_subentry_authorize_unexpected_error_disconnects(
 
     with (
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_discovered_service_info",
+            "custom_components.teslemetry.config_flow.async_discovered_service_info",
             return_value=[_discovered_info()],
         ),
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_get_ble_parent",
+            "custom_components.teslemetry.config_flow.async_get_ble_parent",
             return_value=_mock_ble_parent(vehicle),
         ),
     ):
@@ -1362,11 +1365,11 @@ async def test_subentry_authorize_existing_key_finishes(hass: HomeAssistant) -> 
 
     with (
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_discovered_service_info",
+            "custom_components.teslemetry.config_flow.async_discovered_service_info",
             return_value=[_discovered_info()],
         ),
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_get_ble_parent",
+            "custom_components.teslemetry.config_flow.async_get_ble_parent",
             return_value=_mock_ble_parent(vehicle),
         ),
         patch.object(hass.config_entries, "async_schedule_reload"),
@@ -1436,11 +1439,11 @@ async def test_subentry_handshake_error_recovers(
 
     with (
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_discovered_service_info",
+            "custom_components.teslemetry.config_flow.async_discovered_service_info",
             return_value=[_discovered_info()],
         ),
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_get_ble_parent",
+            "custom_components.teslemetry.config_flow.async_get_ble_parent",
             return_value=_mock_ble_parent(vehicle),
         ),
         patch.object(hass.config_entries, "async_schedule_reload"),
@@ -1493,11 +1496,11 @@ async def test_subentry_pairing_abandoned(hass: HomeAssistant) -> None:
 
     with (
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_discovered_service_info",
+            "custom_components.teslemetry.config_flow.async_discovered_service_info",
             return_value=[_discovered_info()],
         ),
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_get_ble_parent",
+            "custom_components.teslemetry.config_flow.async_get_ble_parent",
             return_value=_mock_ble_parent(vehicle),
         ),
     ):
@@ -1544,11 +1547,11 @@ async def test_subentry_abandoned_during_connect_disconnects(
 
     with (
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_discovered_service_info",
+            "custom_components.teslemetry.config_flow.async_discovered_service_info",
             return_value=[_discovered_info()],
         ),
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_get_ble_parent",
+            "custom_components.teslemetry.config_flow.async_get_ble_parent",
             return_value=_mock_ble_parent(vehicle),
         ),
     ):
@@ -1576,24 +1579,189 @@ async def test_subentry_abandoned_during_connect_disconnects(
     assert not entry.get_subentries_of_type(SUBENTRY_TYPE_VEHICLE)
 
 
+@pytest.fixture
+async def bluetooth_scanners(
+    hass: HomeAssistant,
+    mock_bleak_scanner_start: MagicMock,
+    adapter_mode: BluetoothScanningMode,
+    proxy_connectable: bool,
+    proxy_mode: BluetoothScanningMode | None,
+) -> AsyncGenerator[None]:
+    """Set up a local adapter and a proxy in the given scanning modes."""
+    bluetooth_entry = MockConfigEntry(
+        domain="bluetooth",
+        unique_id="00:00:00:00:00:01",
+        options={CONF_MODE: adapter_mode.value},
+    )
+    bluetooth_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(bluetooth_entry.entry_id)
+    await hass.async_block_till_done()
+    unregister_proxy = async_register_scanner(
+        hass,
+        FakeScanner(
+            "AA:BB:CC:00:00:02",
+            "proxy",
+            connectable=proxy_connectable,
+            requested_mode=proxy_mode,
+        ),
+    )
+    yield
+    unregister_proxy()
+    await hass.config_entries.async_unload(bluetooth_entry.entry_id)
+
+
+@pytest.mark.parametrize(
+    ("adapter_mode", "proxy_connectable", "proxy_mode", "error"),
+    [
+        pytest.param(
+            BluetoothScanningMode.ACTIVE,
+            False,
+            BluetoothScanningMode.PASSIVE,
+            "device_not_found",
+            id="active_adapter",
+        ),
+        pytest.param(
+            BluetoothScanningMode.PASSIVE,
+            True,
+            BluetoothScanningMode.AUTO,
+            "device_not_found",
+            id="auto_proxy",
+        ),
+        # A proxy whose firmware cannot report its scanning mode may still scan actively.
+        pytest.param(
+            BluetoothScanningMode.PASSIVE,
+            True,
+            None,
+            "device_not_found",
+            id="unknown_mode_proxy",
+        ),
+        pytest.param(
+            BluetoothScanningMode.PASSIVE,
+            True,
+            BluetoothScanningMode.PASSIVE,
+            "passive_scanning",
+            id="passive_adapter_and_proxy",
+        ),
+        pytest.param(
+            BluetoothScanningMode.PASSIVE,
+            False,
+            BluetoothScanningMode.ACTIVE,
+            "passive_scanning",
+            id="active_non_connectable_proxy",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("bluetooth_scanners")
+async def test_subentry_scan_device_not_found_scanning_mode(
+    hass: HomeAssistant, error: str
+) -> None:
+    """The scan step says when no connectable scanner can scan actively for the name."""
+    entry = await _setup_account_entry(hass)
+
+    with (
+        patch(
+            "custom_components.teslemetry.config_flow.async_discovered_service_info",
+            return_value=[],
+        ),
+        patch(
+            "custom_components.teslemetry.config_flow.async_get_ble_parent",
+            return_value=MagicMock(),
+        ),
+    ):
+        result = await _start_pairing_at_scan(hass, entry)
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {}
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "scan"
+    assert result["errors"] == {"base": error}
+    assert not entry.get_subentries_of_type(SUBENTRY_TYPE_VEHICLE)
+
+    with (
+        patch(
+            "custom_components.teslemetry.config_flow.async_discovered_service_info",
+            return_value=[_discovered_info()],
+        ),
+        patch(
+            "custom_components.teslemetry.config_flow.async_get_ble_parent",
+            return_value=_mock_ble_parent(_mock_vehicle()),
+        ),
+        patch.object(hass.config_entries, "async_schedule_reload"),
+    ):
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.usefixtures("enable_bluetooth")
+async def test_subentry_scan_device_not_found_without_scanners(
+    hass: HomeAssistant,
+) -> None:
+    """Losing every scanner before the scan is not reported as passive scanning."""
+    entry = await _setup_account_entry(hass)
+
+    with (
+        patch(
+            "custom_components.teslemetry.config_flow.async_discovered_service_info",
+            return_value=[],
+        ),
+        patch(
+            "custom_components.teslemetry.config_flow.async_get_ble_parent",
+            return_value=MagicMock(),
+        ),
+    ):
+        result = await _start_pairing_at_scan(hass, entry)
+        (bluetooth_entry,) = hass.config_entries.async_entries("bluetooth")
+        await hass.config_entries.async_unload(bluetooth_entry.entry_id)
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {}
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "scan"
+    assert result["errors"] == {"base": "device_not_found"}
+
+    with (
+        patch(
+            "custom_components.teslemetry.config_flow.async_discovered_service_info",
+            return_value=[_discovered_info()],
+        ),
+        patch(
+            "custom_components.teslemetry.config_flow.async_get_ble_parent",
+            return_value=_mock_ble_parent(_mock_vehicle()),
+        ),
+        patch.object(hass.config_entries, "async_schedule_reload"),
+    ):
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
 @pytest.mark.usefixtures("enable_bluetooth")
 async def test_subentry_scan_device_not_found(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The scan step re-shows the form with an error when no device is found."""
     entry = await _setup_account_entry(hass)
-    caplog.set_level(logging.DEBUG, logger="homeassistant.components.teslemetry")
+    caplog.set_level(logging.DEBUG, logger="custom_components.teslemetry")
 
     with (
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_discovered_service_info",
+            "custom_components.teslemetry.config_flow.async_discovered_service_info",
             return_value=[],
         ),
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_request_active_scan",
+            "custom_components.teslemetry.config_flow.async_request_active_scan",
         ),
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_get_ble_parent",
+            "custom_components.teslemetry.config_flow.async_get_ble_parent",
             return_value=_mock_ble_parent(_mock_vehicle()),
         ),
     ):
@@ -1612,11 +1780,11 @@ async def test_subentry_scan_device_not_found(
 
     with (
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_discovered_service_info",
+            "custom_components.teslemetry.config_flow.async_discovered_service_info",
             return_value=[_discovered_info()],
         ),
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_get_ble_parent",
+            "custom_components.teslemetry.config_flow.async_get_ble_parent",
             return_value=_mock_ble_parent(_mock_vehicle()),
         ),
         patch.object(hass.config_entries, "async_schedule_reload"),
@@ -1651,11 +1819,11 @@ async def test_subentry_scan_key_load_recovers(
 
     with (
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_discovered_service_info",
+            "custom_components.teslemetry.config_flow.async_discovered_service_info",
             return_value=[_discovered_info()],
         ),
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_get_ble_parent",
+            "custom_components.teslemetry.config_flow.async_get_ble_parent",
             side_effect=[key_error, _mock_ble_parent(vehicle)],
         ) as mock_ble_parent,
         patch.object(hass.config_entries, "async_schedule_reload"),
@@ -1757,11 +1925,11 @@ async def test_subentry_scan_waits_for_advertisement_after_active_scan(
 
     with (
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_request_active_scan",
+            "custom_components.teslemetry.config_flow.async_request_active_scan",
             AsyncMock(side_effect=_active_scan),
         ),
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_get_ble_parent",
+            "custom_components.teslemetry.config_flow.async_get_ble_parent",
             return_value=parent,
         ),
         patch.object(hass.config_entries, "async_schedule_reload"),
@@ -1802,15 +1970,15 @@ async def test_subentry_scan_connects_when_not_heard_after_active_scan(
 
     with (
         patch(
-            "homeassistant.components.teslemetry.config_flow.BLE_ADVERTISEMENT_TIMEOUT",
+            "custom_components.teslemetry.config_flow.BLE_ADVERTISEMENT_TIMEOUT",
             0,
         ),
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_request_active_scan",
+            "custom_components.teslemetry.config_flow.async_request_active_scan",
             AsyncMock(side_effect=_active_scan),
         ),
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_get_ble_parent",
+            "custom_components.teslemetry.config_flow.async_get_ble_parent",
             return_value=_mock_ble_parent(vehicle),
         ),
         patch.object(hass.config_entries, "async_schedule_reload"),
@@ -1836,10 +2004,10 @@ async def test_subentry_scan_known_vehicle_skips_active_scan(
 
     with (
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_request_active_scan",
+            "custom_components.teslemetry.config_flow.async_request_active_scan",
         ) as mock_active_scan,
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_get_ble_parent",
+            "custom_components.teslemetry.config_flow.async_get_ble_parent",
             return_value=_mock_ble_parent(vehicle),
         ),
         patch.object(hass.config_entries, "async_schedule_reload"),
@@ -1901,20 +2069,18 @@ async def test_subentry_add_flow_keeps_device_on_parent(
     # writes the vehicle key file nor opens a real connection.
     with (
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_discovered_service_info",
+            "custom_components.teslemetry.config_flow.async_discovered_service_info",
             return_value=[_discovered_info()],
         ),
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_get_ble_parent",
+            "custom_components.teslemetry.config_flow.async_get_ble_parent",
             return_value=_mock_ble_parent(vehicle),
         ),
         patch(
-            "homeassistant.components.teslemetry.async_ble_device_from_address",
+            "custom_components.teslemetry.async_ble_device_from_address",
             return_value=MagicMock(),
         ),
-        patch(
-            "homeassistant.components.teslemetry.helpers.TeslaBluetooth"
-        ) as mock_parent,
+        patch("custom_components.teslemetry.helpers.TeslaBluetooth") as mock_parent,
     ):
         mock_parent.return_value.get_private_key = AsyncMock()
         mock_parent.return_value.vehicles.createBluetooth.return_value = MagicMock()
@@ -2119,11 +2285,11 @@ async def test_subentry_reconfigure_updates_address(hass: HomeAssistant) -> None
 
     with (
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_discovered_service_info",
+            "custom_components.teslemetry.config_flow.async_discovered_service_info",
             return_value=[info],
         ),
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_get_ble_parent",
+            "custom_components.teslemetry.config_flow.async_get_ble_parent",
             return_value=parent,
         ),
     ):
@@ -2165,18 +2331,18 @@ async def test_subentry_reconfigure_reloads_onto_new_address(
     # key file is written and no real connection is opened.
     with (
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_discovered_service_info",
+            "custom_components.teslemetry.config_flow.async_discovered_service_info",
             return_value=[info],
         ),
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_get_ble_parent",
+            "custom_components.teslemetry.config_flow.async_get_ble_parent",
             return_value=_mock_ble_parent(vehicle),
         ),
         patch(
-            "homeassistant.components.teslemetry.async_ble_device_from_address",
+            "custom_components.teslemetry.async_ble_device_from_address",
             return_value=None,
         ) as mock_ble_device,
-        patch("homeassistant.components.teslemetry.PLATFORMS", [Platform.BUTTON]),
+        patch("custom_components.teslemetry.PLATFORMS", [Platform.BUTTON]),
     ):
         result = await entry.start_subentry_reconfigure_flow(hass, subentry.subentry_id)
         assert result["type"] is FlowResultType.FORM
@@ -2219,11 +2385,11 @@ async def test_subentry_reconfigure_requires_key_approval(hass: HomeAssistant) -
 
     with (
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_discovered_service_info",
+            "custom_components.teslemetry.config_flow.async_discovered_service_info",
             return_value=[_discovered_info()],
         ),
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_get_ble_parent",
+            "custom_components.teslemetry.config_flow.async_get_ble_parent",
             return_value=_mock_ble_parent(vehicle),
         ),
         patch.object(hass.config_entries, "async_schedule_reload") as mock_reload,
@@ -2272,11 +2438,11 @@ async def test_subentry_reconfigure_key_rejected_fault_offers_pairing(
 
     with (
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_discovered_service_info",
+            "custom_components.teslemetry.config_flow.async_discovered_service_info",
             return_value=[_discovered_info()],
         ),
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_get_ble_parent",
+            "custom_components.teslemetry.config_flow.async_get_ble_parent",
             return_value=_mock_ble_parent(vehicle),
         ),
         patch.object(hass.config_entries, "async_schedule_reload"),
@@ -2310,11 +2476,11 @@ async def test_subentry_reconfigure_device_not_found(hass: HomeAssistant) -> Non
 
     with (
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_discovered_service_info",
+            "custom_components.teslemetry.config_flow.async_discovered_service_info",
             return_value=[],
         ),
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_get_ble_parent",
+            "custom_components.teslemetry.config_flow.async_get_ble_parent",
             return_value=MagicMock(),
         ),
     ):
@@ -2339,11 +2505,11 @@ async def test_subentry_reconfigure_device_not_found(hass: HomeAssistant) -> Non
     info.address = NEW_ADDRESS
     with (
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_discovered_service_info",
+            "custom_components.teslemetry.config_flow.async_discovered_service_info",
             return_value=[info],
         ),
         patch(
-            "homeassistant.components.teslemetry.config_flow.async_get_ble_parent",
+            "custom_components.teslemetry.config_flow.async_get_ble_parent",
             return_value=_mock_ble_parent(_mock_vehicle(on_whitelist=True)),
         ),
     ):
@@ -2364,8 +2530,7 @@ SITE_ID = 123456
 WALL_CONNECTOR_SITE_ID = 555555
 HOST = "192.168.91.1"
 PASSWORD = "abcde"
-# Matches the paired site's `gateway_id` in the products fixture.
-GATEWAY_DIN = "ABC123"
+GATEWAY_DIN = "1707000-11-L--TG1234567890AB"
 PUBLIC_KEY_DER = b"public-key-der"
 PUBLIC_KEY_B64 = "cHVibGljLWtleS1kZXI="
 
@@ -2430,21 +2595,21 @@ def mock_rsa_key() -> Generator[None]:
     """Mock RSA key generation/loading, avoiding real crypto and disk I/O."""
     with (
         patch(
-            "homeassistant.components.teslemetry.config_flow.Teslemetry.get_rsa_private_key",
+            "custom_components.teslemetry.config_flow.Teslemetry.get_rsa_private_key",
             new=AsyncMock(),
         ),
         patch(
-            "homeassistant.components.teslemetry.config_flow.Teslemetry.rsa_public_der_pkcs1",
+            "custom_components.teslemetry.config_flow.Teslemetry.rsa_public_der_pkcs1",
             new_callable=PropertyMock,
             return_value=PUBLIC_KEY_DER,
         ),
         patch(
-            "homeassistant.components.teslemetry.config_flow.Teslemetry.rsa_public_der_pkcs1_b64",
+            "custom_components.teslemetry.config_flow.Teslemetry.rsa_public_der_pkcs1_b64",
             new_callable=PropertyMock,
             return_value=PUBLIC_KEY_B64,
         ),
         patch(
-            "homeassistant.components.teslemetry.config_flow.Path.read_bytes",
+            "custom_components.teslemetry.config_flow.Path.read_bytes",
             return_value=_TEST_RSA_KEY_PEM,
         ),
     ):
@@ -2530,7 +2695,7 @@ async def _setup_account_no_subentry(hass: HomeAssistant) -> MockConfigEntry:
     """Set up an account entry with no local-control subentry (nothing opted in)."""
     entry = mock_config_entry()
     entry.add_to_hass(hass)
-    with patch("homeassistant.components.teslemetry.PLATFORMS", []):
+    with patch("custom_components.teslemetry.PLATFORMS", []):
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
     return entry
@@ -2576,7 +2741,7 @@ async def test_energy_subentry_pairing_requires_key_approval(
             new=AsyncMock(),
         ) as mock_add,
         patch(
-            "homeassistant.components.teslemetry.helpers.PowerwallClient",
+            "custom_components.teslemetry.helpers.PowerwallClient",
             return_value=client,
         ),
         patch.object(hass.config_entries, "async_schedule_reload"),
@@ -2644,7 +2809,7 @@ async def test_subentry_lookup_failure_recovers(
             new=AsyncMock(),
         ) as mock_add,
         patch(
-            "homeassistant.components.teslemetry.helpers.PowerwallClient",
+            "custom_components.teslemetry.helpers.PowerwallClient",
             return_value=client,
         ),
         patch.object(hass.config_entries, "async_schedule_reload"),
@@ -2673,41 +2838,49 @@ async def test_subentry_lookup_failure_recovers(
 
 @pytest.mark.usefixtures("mock_rsa_key")
 @pytest.mark.parametrize(
-    ("client_kwargs", "expected_error"),
+    ("client_kwargs", "expected_error", "expected_log"),
     [
         pytest.param(
             {"connect_error": PowerwallAuthenticationError()},
             "invalid_password",
+            f"Powerwall at {HOST} rejected the password",
             id="wrong_gateway_password",
         ),
         pytest.param(
             {"connect_error": PowerwallConnectionError()},
             "cannot_connect",
+            f"Local Powerwall verify failed at {HOST}",
             id="gateway_unreachable",
         ),
         pytest.param(
             {"status_error": PowerwallAuthenticationError()},
             "key_not_approved",
+            "Powerwall rejected the signed read",
             id="signed_read_rejects_unapproved_key",
         ),
         pytest.param(
             {"status_error": PowerwallFaultError("MESSAGEFAULT_ERROR_BUSY")},
             "cannot_connect",
+            f"Local Powerwall verify failed at {HOST}",
             id="signed_read_generic_gateway_fault",
         ),
         pytest.param(
             {"status_error": PowerwallConnectionError()},
             "cannot_connect",
+            f"Local Powerwall verify failed at {HOST}",
             id="signed_read_unreachable",
         ),
     ],
 )
 async def test_subentry_credentials_errors(
     hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
     client_kwargs: dict[str, Exception],
     expected_error: str,
+    expected_log: str,
 ) -> None:
     """The credentials step reports each local verification failure distinctly."""
+    caplog.set_level(logging.DEBUG, logger="custom_components.teslemetry")
     entry = await _setup_account_no_subentry(hass)
 
     client = _mock_powerwall_client(**client_kwargs)
@@ -2719,7 +2892,7 @@ async def test_subentry_credentials_errors(
             ),
         ),
         patch(
-            "homeassistant.components.teslemetry.helpers.PowerwallClient",
+            "custom_components.teslemetry.helpers.PowerwallClient",
             return_value=client,
         ),
     ):
@@ -2734,10 +2907,11 @@ async def test_subentry_credentials_errors(
     assert result["step_id"] == "credentials"
     assert result["errors"] == {"base": expected_error}
     assert not entry.get_subentries_of_type(SUBENTRY_TYPE_ENERGY_SITE)
+    assert expected_log in caplog.text
 
     with (
         patch(
-            "homeassistant.components.teslemetry.helpers.PowerwallClient",
+            "custom_components.teslemetry.helpers.PowerwallClient",
             return_value=_mock_powerwall_client(),
         ),
         patch.object(hass.config_entries, "async_schedule_reload"),
@@ -2748,6 +2922,12 @@ async def test_subentry_credentials_errors(
         await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert f"Powerwall at {HOST} accepted the password, part number 1707000" in (
+        caplog.text
+    )
+    assert f"Powerwall at {HOST} verified for local control" in caplog.text
+    assert "TG1234567890AB" not in caplog.text
+    assert PASSWORD not in caplog.text
 
 
 @pytest.mark.usefixtures("mock_rsa_key")
@@ -2801,10 +2981,10 @@ async def test_add_flow_aborts_when_all_sites_added(hass: HomeAssistant) -> None
     entry.add_to_hass(hass)
     with (
         patch(
-            "homeassistant.components.teslemetry._async_get_rsa_key_pem",
+            "custom_components.teslemetry._async_get_rsa_key_pem",
             return_value=_TEST_RSA_KEY_PEM,
         ),
-        patch("homeassistant.components.teslemetry.PLATFORMS", []),
+        patch("custom_components.teslemetry.PLATFORMS", []),
     ):
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
@@ -2850,7 +3030,7 @@ async def test_add_flow_aborts_when_no_powerwall(hass: HomeAssistant) -> None:
     with (
         patch("tesla_fleet_api.teslemetry.Teslemetry.products", return_value=products),
         patch("tesla_fleet_api.teslemetry.Teslemetry.metadata", return_value=metadata),
-        patch("homeassistant.components.teslemetry.PLATFORMS", []),
+        patch("custom_components.teslemetry.PLATFORMS", []),
     ):
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
@@ -2887,7 +3067,7 @@ async def test_add_flow_creates_subentry_bound_to_existing_device(
             ),
         ),
         patch(
-            "homeassistant.components.teslemetry.helpers.PowerwallClient",
+            "custom_components.teslemetry.helpers.PowerwallClient",
             return_value=client,
         ),
         patch.object(hass.config_entries, "async_schedule_reload"),
@@ -3001,7 +3181,7 @@ async def test_subentry_credentials_password_by_gateway(
             ),
         ),
         patch(
-            "homeassistant.components.teslemetry.helpers.PowerwallClient",
+            "custom_components.teslemetry.helpers.PowerwallClient",
             return_value=client,
         ) as mock_client,
         patch.object(hass.config_entries, "async_schedule_reload"),
@@ -3062,7 +3242,7 @@ async def test_wall_connector_only_site_not_offered_for_local_control(
     with (
         patch("tesla_fleet_api.teslemetry.Teslemetry.products", return_value=products),
         patch("tesla_fleet_api.teslemetry.Teslemetry.metadata", return_value=metadata),
-        patch("homeassistant.components.teslemetry.PLATFORMS", []),
+        patch("custom_components.teslemetry.PLATFORMS", []),
     ):
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
@@ -3219,7 +3399,7 @@ async def test_unrecognized_state_recovers(hass: HomeAssistant) -> None:
             new=AsyncMock(),
         ) as mock_add,
         patch(
-            "homeassistant.components.teslemetry.helpers.PowerwallClient",
+            "custom_components.teslemetry.helpers.PowerwallClient",
             return_value=client,
         ),
         patch.object(hass.config_entries, "async_schedule_reload"),
@@ -3283,7 +3463,7 @@ async def test_add_authorized_client_failure_recovers(
             new=AsyncMock(side_effect=[error, None]),
         ),
         patch(
-            "homeassistant.components.teslemetry.helpers.PowerwallClient",
+            "custom_components.teslemetry.helpers.PowerwallClient",
             return_value=client,
         ),
         patch.object(hass.config_entries, "async_schedule_reload"),
@@ -3374,7 +3554,7 @@ async def test_pair_step_second_lookup_errors(
             new=AsyncMock(),
         ),
         patch(
-            "homeassistant.components.teslemetry.helpers.PowerwallClient",
+            "custom_components.teslemetry.helpers.PowerwallClient",
             return_value=_mock_powerwall_client(),
         ),
         patch.object(hass.config_entries, "async_schedule_reload"),
@@ -3421,7 +3601,7 @@ async def test_pair_step_timeout_retry_reopens_window_and_succeeds(
             new=AsyncMock(),
         ) as mock_add,
         patch(
-            "homeassistant.components.teslemetry.helpers.PowerwallClient",
+            "custom_components.teslemetry.helpers.PowerwallClient",
             return_value=client,
         ),
         patch.object(hass.config_entries, "async_schedule_reload"),
@@ -3499,7 +3679,7 @@ async def test_pair_step_timeout_retry_failure_recovers(
             new=AsyncMock(side_effect=[None, error, None]),
         ) as mock_add,
         patch(
-            "homeassistant.components.teslemetry.helpers.PowerwallClient",
+            "custom_components.teslemetry.helpers.PowerwallClient",
             return_value=client,
         ),
         patch.object(hass.config_entries, "async_schedule_reload"),
@@ -3545,18 +3725,18 @@ async def test_pair_step_timeout_retry_failure_recovers(
     ("patch_target", "error"),
     [
         pytest.param(
-            "homeassistant.components.teslemetry.config_flow.Teslemetry.get_rsa_private_key",
+            "custom_components.teslemetry.config_flow.Teslemetry.get_rsa_private_key",
             OSError,
             id="key_fetch_oserror",
         ),
         pytest.param(
-            "homeassistant.components.teslemetry.config_flow.Path.read_bytes",
+            "custom_components.teslemetry.config_flow.Path.read_bytes",
             ValueError,
             id="key_read_valueerror",
         ),
         # An encrypted existing key file surfaces as PrivateKeyError("encrypted").
         pytest.param(
-            "homeassistant.components.teslemetry.config_flow.Teslemetry.get_rsa_private_key",
+            "custom_components.teslemetry.config_flow.Teslemetry.get_rsa_private_key",
             PrivateKeyError("encrypted", "Private key file is encrypted"),
             id="key_fetch_private_key_error",
         ),
@@ -3580,7 +3760,7 @@ async def test_rsa_key_load_failure_recovers(
             ),
         ),
         patch(
-            "homeassistant.components.teslemetry.helpers.PowerwallClient",
+            "custom_components.teslemetry.helpers.PowerwallClient",
             return_value=client,
         ),
         patch.object(hass.config_entries, "async_schedule_reload"),
@@ -3612,10 +3792,10 @@ async def _setup_paired_account(hass: HomeAssistant) -> MockConfigEntry:
     entry.add_to_hass(hass)
     with (
         patch(
-            "homeassistant.components.teslemetry._async_get_rsa_key_pem",
+            "custom_components.teslemetry._async_get_rsa_key_pem",
             return_value=_TEST_RSA_KEY_PEM,
         ),
-        patch("homeassistant.components.teslemetry.PLATFORMS", []),
+        patch("custom_components.teslemetry.PLATFORMS", []),
     ):
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
@@ -3632,10 +3812,10 @@ async def _setup_cloud_only_account(hass: HomeAssistant) -> MockConfigEntry:
     entry.add_to_hass(hass)
     with (
         patch(
-            "homeassistant.components.teslemetry._async_get_rsa_key_pem",
+            "custom_components.teslemetry._async_get_rsa_key_pem",
             side_effect=OSError,
         ),
-        patch("homeassistant.components.teslemetry.PLATFORMS", []),
+        patch("custom_components.teslemetry.PLATFORMS", []),
     ):
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
@@ -3660,7 +3840,7 @@ async def test_reconfigure_updates_credentials_and_schedules_reload(
             ),
         ),
         patch(
-            "homeassistant.components.teslemetry.helpers.PowerwallClient",
+            "custom_components.teslemetry.helpers.PowerwallClient",
             return_value=client,
         ),
         patch.object(hass.config_entries, "async_schedule_reload") as mock_reload,
@@ -3701,7 +3881,7 @@ async def test_reconfigure_unchanged_credentials_still_schedules_reload(
             ),
         ),
         patch(
-            "homeassistant.components.teslemetry.helpers.PowerwallClient",
+            "custom_components.teslemetry.helpers.PowerwallClient",
             return_value=client,
         ),
         patch.object(hass.config_entries, "async_schedule_reload") as mock_reload,
@@ -3794,7 +3974,7 @@ async def test_reconfigure_aborts_when_rsa_key_load_fails(hass: HomeAssistant) -
     subentry_id = entry.get_subentries_of_type(SUBENTRY_TYPE_ENERGY_SITE)[0].subentry_id
 
     with patch(
-        "homeassistant.components.teslemetry.config_flow.Teslemetry.get_rsa_private_key",
+        "custom_components.teslemetry.config_flow.Teslemetry.get_rsa_private_key",
         side_effect=OSError,
     ):
         result = await entry.start_subentry_reconfigure_flow(hass, subentry_id)
@@ -3937,3 +4117,226 @@ async def test_reconfigure_registers_key_via_cloud_not_local_gateway(
     assert result["step_id"] == "pair"
     cloud_add.assert_awaited_once()
     local_add.assert_not_awaited()
+
+
+DHCP_DISCOVERY = DhcpServiceInfo(
+    ip=HOST, hostname="teslapw_abcdef", macaddress="009b08a3c371"
+)
+MOVED_HOST = "192.168.91.5"
+
+
+async def _start_dhcp_flow(hass: HomeAssistant) -> ConfigFlowResult:
+    """Start a flow for the gateway discovered by DHCP."""
+    return await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_DHCP}, data=DHCP_DISCOVERY
+    )
+
+
+@pytest.mark.usefixtures("mock_rsa_key")
+async def test_dhcp_discovery_adds_energy_site(
+    hass: HomeAssistant, mock_gateway_discovery: AsyncMock
+) -> None:
+    """A loaded account's own discovered gateway is paired into a subentry."""
+    entry = await _setup_account_no_subentry(hass)
+    mock_gateway_discovery.return_value = HOST
+
+    result = await _start_dhcp_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "dhcp_confirm"
+
+    with (
+        patch(
+            "tesla_fleet_api.teslemetry.energysite.TeslemetryEnergySite.find_authorized_clients",
+            new=AsyncMock(
+                return_value=_own_key_clients(AuthorizedClientState.VERIFIED)
+            ),
+        ),
+        patch(
+            "custom_components.teslemetry.helpers.PowerwallClient",
+            return_value=_mock_powerwall_client(),
+        ),
+        patch.object(hass.config_entries, "async_schedule_reload") as mock_reload,
+    ):
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "credentials"
+        assert _credentials_host_default(result) == HOST
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: HOST, CONF_PASSWORD: PASSWORD}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "local_control_successful"
+    subentry = entry.get_subentries_of_type(SUBENTRY_TYPE_ENERGY_SITE)[0]
+    assert subentry.unique_id == str(SITE_ID)
+    assert subentry.title == "Energy Site"
+    assert dict(subentry.data) == {
+        CONF_SITE_ID: SITE_ID,
+        CONF_HOST: HOST,
+        CONF_PASSWORD: PASSWORD,
+        CONF_LEGACY_GATEWAY: False,
+    }
+    mock_reload.assert_called_once_with(entry.entry_id)
+
+
+@pytest.mark.parametrize(
+    "lookup",
+    [
+        pytest.param({"return_value": "192.168.91.2"}, id="other_gateway"),
+        pytest.param({"return_value": None}, id="no_address"),
+        pytest.param({"side_effect": ClientError}, id="client_error"),
+        pytest.param({"side_effect": TeslaFleetError}, id="fleet_error"),
+    ],
+)
+async def test_dhcp_discovery_gateway_not_on_account(
+    hass: HomeAssistant, mock_gateway_discovery: AsyncMock, lookup: dict[str, Any]
+) -> None:
+    """A gateway the account's sites do not report is not offered."""
+    await _setup_account_no_subentry(hass)
+    mock_gateway_discovery.configure_mock(**lookup)
+
+    result = await _start_dhcp_flow(hass)
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "no_matching_site"
+    # Only the battery site can be controlled locally, so only it is looked up.
+    mock_gateway_discovery.assert_awaited_once()
+
+
+async def test_dhcp_discovery_without_loaded_account(
+    hass: HomeAssistant, mock_gateway_discovery: AsyncMock
+) -> None:
+    """Nothing is offered unless a Teslemetry account is loaded."""
+    mock_config_entry().add_to_hass(hass)
+    mock_gateway_discovery.return_value = HOST
+
+    result = await _start_dhcp_flow(hass)
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "no_matching_site"
+    mock_gateway_discovery.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("discovered_ip", "cloud_address", "reason", "host", "lookups", "reloads"),
+    [
+        pytest.param(HOST, None, "already_configured", HOST, 0, 0, id="same_address"),
+        pytest.param(
+            MOVED_HOST,
+            MOVED_HOST,
+            "already_configured",
+            MOVED_HOST,
+            1,
+            1,
+            id="moved_gateway",
+        ),
+        pytest.param(
+            MOVED_HOST, HOST, "no_matching_site", HOST, 1, 0, id="other_gateway"
+        ),
+    ],
+)
+async def test_dhcp_discovery_site_already_added(
+    hass: HomeAssistant,
+    mock_gateway_discovery: AsyncMock,
+    discovered_ip: str,
+    cloud_address: str | None,
+    reason: str,
+    host: str,
+    lookups: int,
+    reloads: int,
+) -> None:
+    """A site that already has local control follows its gateway's new address."""
+    entry = await _setup_paired_account(hass)
+    mock_gateway_discovery.reset_mock()
+    mock_gateway_discovery.return_value = cloud_address
+
+    with patch.object(hass.config_entries, "async_schedule_reload") as mock_reload:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": SOURCE_DHCP},
+            data=DhcpServiceInfo(
+                ip=discovered_ip,
+                hostname=DHCP_DISCOVERY.hostname,
+                macaddress=DHCP_DISCOVERY.macaddress,
+            ),
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == reason
+    subentry = entry.get_subentries_of_type(SUBENTRY_TYPE_ENERGY_SITE)[0]
+    assert subentry.data[CONF_HOST] == host
+    assert mock_gateway_discovery.await_count == lookups
+    assert mock_reload.call_count == reloads
+
+
+async def test_dhcp_discovery_ignored_gateway(
+    hass: HomeAssistant, mock_gateway_discovery: AsyncMock
+) -> None:
+    """A gateway the user ignored is not offered again."""
+    MockConfigEntry(
+        domain=DOMAIN, source=SOURCE_IGNORE, unique_id="00:9b:08:a3:c3:71"
+    ).add_to_hass(hass)
+    await _setup_account_no_subentry(hass)
+    mock_gateway_discovery.return_value = HOST
+
+    result = await _start_dhcp_flow(hass)
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    mock_gateway_discovery.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("mock_rsa_key")
+@pytest.mark.parametrize(
+    ("side_effect", "error"),
+    [
+        pytest.param(
+            EnergyGatewayUnreachable, "powerwall_unreachable", id="unreachable"
+        ),
+        pytest.param(TeslaFleetError, "cannot_connect", id="lookup_failed"),
+    ],
+)
+async def test_dhcp_confirm_pairing_error(
+    hass: HomeAssistant,
+    mock_gateway_discovery: AsyncMock,
+    side_effect: type[Exception],
+    error: str,
+) -> None:
+    """A failure to start pairing keeps the confirm form open to retry."""
+    entry = await _setup_account_no_subentry(hass)
+    mock_gateway_discovery.return_value = HOST
+    result = await _start_dhcp_flow(hass)
+
+    with (
+        patch(
+            "tesla_fleet_api.teslemetry.energysite.TeslemetryEnergySite.find_authorized_clients",
+            new=AsyncMock(
+                side_effect=[
+                    side_effect,
+                    _own_key_clients(AuthorizedClientState.VERIFIED),
+                ]
+            ),
+        ),
+        patch(
+            "custom_components.teslemetry.helpers.PowerwallClient",
+            return_value=_mock_powerwall_client(),
+        ),
+        patch.object(hass.config_entries, "async_schedule_reload"),
+    ):
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "dhcp_confirm"
+        assert result["errors"] == {"base": error}
+
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+        assert result["step_id"] == "credentials"
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: HOST, CONF_PASSWORD: PASSWORD}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "local_control_successful"
+    assert entry.get_subentries_of_type(SUBENTRY_TYPE_ENERGY_SITE)

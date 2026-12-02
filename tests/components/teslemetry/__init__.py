@@ -8,17 +8,28 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.teslemetry.const import (
+from custom_components.teslemetry.const import (
     CONF_SITE_ID,
     CONF_VIN,
     DOMAIN,
     SUBENTRY_TYPE_ENERGY_SITE,
     SUBENTRY_TYPE_VEHICLE,
 )
+from homeassistant.components.homeassistant import (
+    DOMAIN as HOMEASSISTANT_DOMAIN,
+    SERVICE_UPDATE_ENTITY,
+)
 from homeassistant.config_entries import ConfigSubentryData
-from homeassistant.const import CONF_ADDRESS, CONF_HOST, CONF_PASSWORD, Platform
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    CONF_ADDRESS,
+    CONF_HOST,
+    CONF_PASSWORD,
+    Platform,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.setup import async_setup_component
 
 from .const import ADDRESS, VIN
 
@@ -88,7 +99,7 @@ async def setup_ble_platform(
     if platforms is None:
         await hass.config_entries.async_setup(entry.entry_id)
     else:
-        with patch("homeassistant.components.teslemetry.PLATFORMS", platforms):
+        with patch("custom_components.teslemetry.PLATFORMS", platforms):
             await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
@@ -108,11 +119,22 @@ async def setup_platform(
     if platforms is None:
         await hass.config_entries.async_setup(mock_entry.entry_id)
     else:
-        with patch("homeassistant.components.teslemetry.PLATFORMS", platforms):
+        with patch("custom_components.teslemetry.PLATFORMS", platforms):
             await hass.config_entries.async_setup(mock_entry.entry_id)
     await hass.async_block_till_done()
 
     return mock_entry
+
+
+async def refresh_entity(hass: HomeAssistant, entity_id: str) -> None:
+    """Refresh an entity's data, as a user would."""
+    await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
+    await hass.services.async_call(
+        HOMEASSISTANT_DOMAIN,
+        SERVICE_UPDATE_ENTITY,
+        {ATTR_ENTITY_ID: entity_id},
+        blocking=True,
+    )
 
 
 async def setup_paired_platform(
@@ -142,10 +164,10 @@ async def setup_paired_platform(
     entry.add_to_hass(hass)
     with (
         patch(
-            "homeassistant.components.teslemetry._async_get_rsa_key_pem",
+            "custom_components.teslemetry._async_get_rsa_key_pem",
             return_value=_TEST_RSA_KEY_PEM,
         ),
-        patch("homeassistant.components.teslemetry.PLATFORMS", platforms),
+        patch("custom_components.teslemetry.PLATFORMS", platforms),
     ):
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
@@ -160,7 +182,7 @@ async def reload_platform(
     if platforms is None:
         await hass.config_entries.async_reload(entry.entry_id)
     else:
-        with patch("homeassistant.components.teslemetry.PLATFORMS", platforms):
+        with patch("custom_components.teslemetry.PLATFORMS", platforms):
             await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
 
