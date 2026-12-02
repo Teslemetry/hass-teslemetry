@@ -10,9 +10,12 @@
 #   1. Version from today's UTC date.
 #   2. Exit 0 with nothing published when the integration equals the newest
 #      daily tag's (manifest version ignored).
-#   3. Gates: subentry translations, requirements under core's constraints,
-#      ruff, compiled translations, pytest on the hacs.json floor release.
-#   4. With --publish: tag, publish the pre-release with the zip.
+#   3. Gates: subentry translations, ruff, compiled translations, pytest on the
+#      hacs.json floor release.
+#   4. Build the zip with tesla_fleet_api vendored (scripts/build.sh), run the
+#      tests against it (scripts/smoke.sh), and resolve its requirements under
+#      core's constraints.
+#   5. With --publish: tag, publish the pre-release with the zip.
 #
 # Exit 0: published, or nothing new. Exit 1: a gate or the run failed, nothing
 # published. Without --publish the run is a dry run that pushes nothing.
@@ -107,7 +110,7 @@ subentry_translations_gate() {
   done
 }
 
-# Home Assistant installs the manifest requirements under its
+# Home Assistant installs the zip's manifest requirements under its
 # package_constraints.txt, which the tests do not apply, so a conflicting pin
 # passes the tests and then cannot install. Resolve them (nothing installed)
 # under the floor release and the newest stable release, each at its own
@@ -118,7 +121,7 @@ core_constraints_gate() {
   newest=$(gh api "repos/$CORE_REPO/releases/latest" --jq .tag_name) \
     || die "could not read the newest core release"
   tmp=$(mktemp -d)
-  jq -r '.requirements[]' "$INTEGRATION/manifest.json" > "$tmp/requirements.in"
+  unzip -p "$ZIP" manifest.json | jq -r '.requirements[]' > "$tmp/requirements.in"
   for ref in $(printf '%s\n%s\n' "$FLOOR" "$newest" | sort -uV); do
     gh api -H "Accept: application/vnd.github.raw" \
       "repos/$CORE_REPO/contents/homeassistant/package_constraints.txt?ref=$ref" > "$tmp/constraints.txt" \
@@ -128,7 +131,7 @@ core_constraints_gate() {
     [ -n "$py" ] || die "no requires-python in core $ref pyproject.toml"
     out=$(uv pip compile --no-config --quiet --python-version "$py" --python-platform linux \
             -c "$tmp/constraints.txt" -o "$tmp/resolved.txt" "$tmp/requirements.in" 2>&1) \
-      || die "requirements in $INTEGRATION/manifest.json do not resolve under core $ref (python >=$py) - fix the pin or raise the hacs.json floor:
+      || die "requirements in the zip's manifest.json do not resolve under core $ref (python >=$py) - fix the pin or raise the hacs.json floor:
 $out"
     info "core $ref (python >=$py): resolves"
   done
@@ -168,16 +171,16 @@ test_gate() {
   info "green on $FLOOR"
 }
 
-# The zip HACS installs into custom_components/teslemetry, with the version set.
+# The zip HACS installs into custom_components/teslemetry, with tesla_fleet_api
+# vendored, and its smoke test against the shipped files.
 build_zip() {
-  local tmp
-  tmp=$(mktemp -d)
-  cp -R "$INTEGRATION" "$tmp/teslemetry"
-  find "$tmp/teslemetry" -name __pycache__ -prune -exec rm -rf {} +
-  jq --arg v "$VERSION" '.version = $v' "$INTEGRATION/manifest.json" > "$tmp/teslemetry/manifest.json"
-  ZIP="$tmp/teslemetry.zip"
-  ( cd "$tmp/teslemetry" && zip -qr "$ZIP" . )
-  info "built $ZIP"
+  log "Build and smoke test the zip"
+  ZIP="$(mktemp -d)/teslemetry.zip"
+  # shellcheck disable=SC1091
+  source .release-venv/bin/activate
+  scripts/build.sh "$VERSION" "$ZIP"
+  scripts/smoke.sh "$ZIP"
+  deactivate
 }
 
 release_notes() {
@@ -212,10 +215,10 @@ main() {
   determine_version
   skip_if_unchanged
   subentry_translations_gate
-  core_constraints_gate
   [ "$PUBLISH" != 1 ] || release_window_guard
   test_gate
   build_zip
+  core_constraints_gate
   release_notes
   publish
 }

@@ -35,6 +35,12 @@ A systemd timer (`~/tools/hacs-release/hacs-release.sh`) runs `release.sh daily 
 
 The source manifest carries `"version": "0.0.0"`, which Home Assistant requires of a custom integration; the build sets the release version in the zip only.
 
+## Vendored tesla-fleet-api
+
+The source manifest pins `tesla-fleet-api` and the tests run on that PyPI copy. `scripts/build.sh` vendors the pin into `_vendor/` of the zip (`scripts/vendor.py`), because Home Assistant installs every integration's requirements into one environment, where core's Tesla Fleet and Tessie pin their own version. `scripts/smoke.sh` runs the whole suite against the zip beside core's pin; CI runs it and hassfest on the zip. Library bumps therefore need no core bump.
+
+`tesla-protocol` cannot be vendored: protobuf registers each `.proto` file once per process, so it stays a shared requirement and must stay backward compatible (additive only) within a major. A breaking `tesla-protocol` major needs a coordinated core bump of Tesla Fleet and Tessie.
+
 HACS reads only the 30 newest releases, so `--publish` refuses when 25 or more are newer than latest. Promote a tested pre-release first.
 
 Branches: PRs merge into `main`. A `release-<version>` branch is cut from a promoted tag only for a hotfix, tagged `v<date>.N`, and the fix also lands on `main`. Unfinished features ship dark behind Labs `preview_features` or are not merged.

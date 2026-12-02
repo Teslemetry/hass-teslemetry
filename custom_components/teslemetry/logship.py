@@ -182,8 +182,17 @@ class TeslemetryLogShipper:
                 )
                 raise
             # The integration logs through its package name, which is
-            # custom_components.teslemetry in the HACS build.
-            self._logger_names = (LOGGER.name, *SHIPPED_LIBRARY_LOGGERS)
+            # custom_components.teslemetry in the HACS build. A library the
+            # build vendors logs under that name already, and a handler on
+            # both loggers would ship each of its records twice.
+            self._logger_names = (
+                LOGGER.name,
+                *(
+                    name
+                    for name in SHIPPED_LIBRARY_LOGGERS
+                    if not name.startswith(f"{LOGGER.name}.")
+                ),
+            )
             for name in self._logger_names:
                 logging.getLogger(name).addHandler(self._handler)
             self._task = self.hass.async_create_background_task(

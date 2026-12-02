@@ -16,15 +16,6 @@ permissions:
   contents: read
 
 jobs:
-  hassfest:
-    name: "hassfest"
-    runs-on: "ubuntu-latest"
-    steps:
-      - uses: "actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0" # v7.0.0
-        with:
-          persist-credentials: false
-      - uses: "home-assistant/actions/hassfest@9e9565e68f5a70d874202871f4c4064d23814235" # master
-
   hacs:
     name: "HACS validation"
     runs-on: "ubuntu-latest"
@@ -73,3 +64,21 @@ jobs:
         run: |
           . venv/bin/activate
           python -m pytest -n auto tests
+
+      - name: "Build the release zip"
+        run: |
+          . venv/bin/activate
+          scripts/build.sh 0.0.0 "$RUNNER_TEMP/teslemetry.zip"
+          mkdir -p "$RUNNER_TEMP/built/custom_components/teslemetry"
+          unzip -q "$RUNNER_TEMP/teslemetry.zip" -d "$RUNNER_TEMP/built/custom_components/teslemetry"
+
+      - name: "Smoke test the zip"
+        run: |
+          . venv/bin/activate
+          scripts/smoke.sh "$RUNNER_TEMP/teslemetry.zip"
+
+      - name: "hassfest on the zip"
+        # The source manifest pins tesla-fleet-api for development; the zip
+        # vendors it, and the zip is what Home Assistant installs.
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/built:/github/workspace" ghcr.io/home-assistant/hassfest

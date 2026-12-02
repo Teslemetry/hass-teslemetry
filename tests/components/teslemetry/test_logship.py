@@ -28,6 +28,16 @@ COMPONENT_LOGGER = "custom_components.teslemetry"
 LIBRARY_LOGGER = "tesla_fleet_api"
 
 
+def _reaches_handler(shipper: TeslemetryLogShipper, name: str) -> bool:
+    """Return whether a record logged on the named logger reaches the shipper."""
+    logger: logging.Logger | None = logging.getLogger(name)
+    while logger is not None:
+        if shipper._handler in logger.handlers:
+            return True
+        logger = logger.parent if logger.propagate else None
+    return False
+
+
 @pytest.fixture
 async def shipper(hass: HomeAssistant) -> AsyncGenerator[TeslemetryLogShipper]:
     """Create and fully tear down a standalone, opted-in log shipper."""
@@ -208,20 +218,39 @@ async def test_flush_fails_silently_on_connection_error(
     assert len(shipper._buffer) == 0
 
 
+async def test_library_under_integration_logger_ships_once(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A library logging under the integration's logger ships each record once."""
+    nested = f"{COMPONENT_LOGGER}._vendor.tesla_fleet_api"
+    caplog.set_level(logging.DEBUG, logger=nested)
+    log_shipper = TeslemetryLogShipper(hass, UNIQUE_ID)
+    with patch(
+        "custom_components.teslemetry.logship.SHIPPED_LIBRARY_LOGGERS", (nested,)
+    ):
+        await log_shipper.async_acquire(force=True)
+    try:
+        logging.getLogger(nested).debug("ships once")
+        assert len(log_shipper._buffer) == 1
+    finally:
+        log_shipper.async_release(force=True)
+
+
 async def test_attach_detach_refcounting(hass: HomeAssistant) -> None:
     """Handlers stay attached until every acquirer has released."""
     log_shipper = TeslemetryLogShipper(hass, UNIQUE_ID)
 
     await log_shipper.async_acquire()
-    assert log_shipper._handler in logging.getLogger(LIBRARY_LOGGER).handlers
+    assert _reaches_handler(log_shipper, LIBRARY_LOGGER)
 
     # A second config entry acquiring the same shared shipper.
     await log_shipper.async_acquire()
     log_shipper.async_release()
-    assert log_shipper._handler in logging.getLogger(LIBRARY_LOGGER).handlers
+    assert _reaches_handler(log_shipper, LIBRARY_LOGGER)
 
     log_shipper.async_release()
-    assert log_shipper._handler not in logging.getLogger(LIBRARY_LOGGER).handlers
+    assert not _reaches_handler(log_shipper, LIBRARY_LOGGER)
     assert log_shipper._task is None
 
 
@@ -233,7 +262,7 @@ async def test_reload_reattaches_handler_and_export_task(
 
     first_shipper = get_logship(hass)
     assert first_shipper is not None
-    assert first_shipper._handler in logging.getLogger(LIBRARY_LOGGER).handlers
+    assert _reaches_handler(first_shipper, LIBRARY_LOGGER)
     assert first_shipper._task is not None
     assert not first_shipper._task.done()
 
@@ -241,7 +270,7 @@ async def test_reload_reattaches_handler_and_export_task(
 
     second_shipper = get_logship(hass)
     assert second_shipper is not None
-    assert second_shipper._handler in logging.getLogger(LIBRARY_LOGGER).handlers
+    assert _reaches_handler(second_shipper, LIBRARY_LOGGER)
     assert second_shipper._task is not None
     assert not second_shipper._task.done()
 
@@ -297,11 +326,11 @@ async def test_acquire_failure_warns_and_does_not_poison_refcount(
     assert "ClickStack log shipping failed to start" in caplog.text
     assert log_shipper._refcount == 0
     assert not log_shipper._attached
-    assert log_shipper._handler not in logging.getLogger(LIBRARY_LOGGER).handlers
+    assert not _reaches_handler(log_shipper, LIBRARY_LOGGER)
 
     await log_shipper.async_acquire()
     try:
-        assert log_shipper._handler in logging.getLogger(LIBRARY_LOGGER).handlers
+        assert _reaches_handler(log_shipper, LIBRARY_LOGGER)
         assert log_shipper._task is not None
     finally:
         log_shipper.async_release()
@@ -358,7 +387,7 @@ async def test_transient_acquire_failure_then_reload_reattaches(
     assert reload_result is True
     shipper = get_logship(hass)
     assert shipper is not None
-    assert shipper._handler in logging.getLogger(LIBRARY_LOGGER).handlers
+    assert _reaches_handler(shipper, LIBRARY_LOGGER)
     assert shipper._task is not None
     assert not shipper._task.done()
 
@@ -390,17 +419,17 @@ async def test_setup_entry_shares_singleton_across_entries(
     log_shipper = get_logship(hass)
     assert log_shipper is not None
     assert log_shipper.uid == UNIQUE_ID
-    assert log_shipper._handler in logging.getLogger(LIBRARY_LOGGER).handlers
+    assert _reaches_handler(log_shipper, LIBRARY_LOGGER)
 
     await hass.config_entries.async_unload(entry_one.entry_id)
     await hass.async_block_till_done()
     assert get_logship(hass) is log_shipper
-    assert log_shipper._handler in logging.getLogger(LIBRARY_LOGGER).handlers
+    assert _reaches_handler(log_shipper, LIBRARY_LOGGER)
 
     await hass.config_entries.async_unload(entry_two.entry_id)
     await hass.async_block_till_done()
     assert get_logship(hass) is None
-    assert log_shipper._handler not in logging.getLogger(LIBRARY_LOGGER).handlers
+    assert not _reaches_handler(log_shipper, LIBRARY_LOGGER)
 
 
 @pytest.mark.parametrize(
