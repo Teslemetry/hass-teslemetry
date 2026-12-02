@@ -9,7 +9,7 @@ from homeassistant.loader import async_get_integration
 from .const import AUTHORIZE_URL, DOMAIN, TOKEN_URL
 
 # Tells the Teslemetry platform this build apart from core, which sends none.
-SOFTWARE_ID = "teslemetry-marketplace"
+SOFTWARE_ID = "home-assistant-marketplace"
 
 
 class TeslemetryImplementation(

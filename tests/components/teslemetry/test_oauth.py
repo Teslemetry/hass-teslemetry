@@ -33,5 +33,5 @@ async def test_token_requests_identify_the_build(
         "refresh_token",
     ]
     for call in aioclient_mock.mock_calls:
-        assert call[2]["software_id"] == "teslemetry-marketplace"
+        assert call[2]["software_id"] == "home-assistant-marketplace"
         assert call[2]["software_version"] == version
