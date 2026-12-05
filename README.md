@@ -1,4 +1,4 @@
-**Teslemetry requires Home Assistant 2026.11 or newer. On an older Home Assistant, HACS keeps offering the last release that supports it.**
+**Teslemetry requires Home Assistant 2026.11 or newer.**
 
 # Teslemetry
 
@@ -12,20 +12,21 @@
 
 **This integration requires an account and subscription from Teslemetry.com**
 
-## HACS
+## Installation
 
-[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Teslemetry&repository=hass-teslemetry&category=integration)
+Requires Home Assistant 2026.11 or later, which has the Home Assistant Marketplace built in.
 
-1. Install and setup HACS. https://hacs.xyz/docs/user
-2. Add https://github.com/Teslemetry/hass-teslemetry as a repo (or click the link above).
-3. Search for Teslemetry and install.
-4. Restart Home Assistant
+[![Open your Home Assistant instance and open a repository inside the Home Assistant Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Teslemetry&repository=hass-teslemetry&category=Integration)
+
+1. Add https://github.com/Teslemetry/hass-teslemetry as a repository in the Marketplace (or click the link above).
+2. Search for Teslemetry and install.
+3. Restart Home Assistant.
 
 **Checkout the full documentation at https://teslemetry.com/docs/home-assistant/features**
 
 ## Diagnostic log shipping (opt-in)
 
-This HACS build can ship this integration's debug logs to Teslemetry's ClickStack so
+This build can ship this integration's debug logs to Teslemetry's ClickStack so
 command/connection issues can be diagnosed without you pasting log files.
 
 - **Off by default.** It only ships while debug logging is enabled for the `teslemetry`
