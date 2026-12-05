@@ -16,7 +16,9 @@
 
 Requires Home Assistant 2026.11 or later, which has the Home Assistant Marketplace built in.
 
-1. Add https://github.com/Teslemetry/hass-teslemetry as a repository in the Marketplace.
+[![Open your Home Assistant instance and open a repository inside the Home Assistant Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Teslemetry&repository=hass-teslemetry&category=Integration)
+
+1. Add https://github.com/Teslemetry/hass-teslemetry as a repository in the Marketplace (or click the link above).
 2. Search for Teslemetry and install.
 3. Restart Home Assistant.
 
