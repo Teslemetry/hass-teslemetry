@@ -1,4 +1,4 @@
-**Teslemetry requires Home Assistant 2026.11 or newer. On an older Home Assistant, HACS keeps offering the last release that supports it.**
+**Teslemetry requires Home Assistant 2026.11 or newer.**
 
 # Teslemetry
 
@@ -14,18 +14,11 @@
 
 ## Installation
 
-Install Teslemetry from the Home Assistant Marketplace, which is built into Home Assistant 2026.11 and later. There is nothing else to install first.
+Requires Home Assistant 2026.11 or later, which has the Home Assistant Marketplace built in.
 
-### Older Home Assistant (before 2026.11): HACS
-
-[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Teslemetry&repository=hass-teslemetry&category=integration)
-
-1. Install and setup HACS. https://hacs.xyz/docs/user
-2. Add https://github.com/Teslemetry/hass-teslemetry as a repo (or click the link above).
-3. Search for Teslemetry and install.
-4. Restart Home Assistant
-
-HACS offers the last release that supports your Home Assistant version.
+1. Add https://github.com/Teslemetry/hass-teslemetry as a repository in the Marketplace.
+2. Search for Teslemetry and install.
+3. Restart Home Assistant.
 
 **Checkout the full documentation at https://teslemetry.com/docs/home-assistant/features**
 
