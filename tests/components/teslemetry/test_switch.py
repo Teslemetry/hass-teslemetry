@@ -378,6 +378,39 @@ async def test_switch_streaming(
     assert hass.states.get("switch.test_charge").state == STATE_ON
 
 
+@pytest.mark.parametrize(
+    ("mode", "state"),
+    [
+        ("DefrostModeStateOff", STATE_OFF),
+        ("DefrostModeStateNormal", STATE_ON),
+        ("DefrostModeStateMax", STATE_ON),
+        ("DefrostModeStateAutoDefog", STATE_OFF),
+        ("DefrostModeStateUnknown", STATE_OFF),
+    ],
+)
+async def test_switch_streaming_defrost(
+    hass: HomeAssistant,
+    mock_vehicle_data: AsyncMock,
+    mock_add_listener: AsyncMock,
+    mode: str,
+    state: str,
+) -> None:
+    """Tests that only the defrost modes the switch controls read as on."""
+
+    await setup_platform(hass, [Platform.SWITCH])
+
+    mock_add_listener.send(
+        {
+            "vin": VEHICLE_DATA_ALT["response"]["vin"],
+            "data": {Signal.DEFROST_MODE: mode},
+            "createdAt": "2024-10-04T10:45:17.537Z",
+        }
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get("switch.test_defrost").state == state
+
+
 async def test_charge_on_solar_switch_disabled_by_default(
     hass: HomeAssistant,
 ) -> None:
