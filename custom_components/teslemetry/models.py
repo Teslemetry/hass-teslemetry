@@ -1,14 +1,18 @@
 """The Teslemetry integration models."""
 
 import asyncio
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import TYPE_CHECKING, Any
 
 from tesla_fleet_api import firmware_at_least
 from tesla_fleet_api.const import Scope
 from tesla_fleet_api.router import VehicleRouter
 from tesla_fleet_api.tesla import EnergySiteRouter
-from tesla_fleet_api.tesla.powerwall import BatteryUnit, battery_units
+from tesla_fleet_api.tesla.powerwall import (
+    BatteryUnit,
+    battery_unit_readings,
+    battery_units,
+)
 from tesla_fleet_api.tesla.powerwall.dispatch import (
     DispatchRoute,
     select_dispatch_route,
@@ -190,10 +194,13 @@ class TeslemetryEnergyData:
             and status.last_update_success
             and components.last_update_success
         ):
+            # The leader does not report its followers, so a follower usually
+            # has no readings and is left out rather than kept as an empty device.
             self.local_battery_units = {
                 unit_id: unit
                 for unit in battery_units({}, status.data, components.data)
                 if (unit_id := unit.unit_id)
+                and (unit.role != "follower" or _has_readings(components.data, unit))
             }
         return self.local_battery_units
 
@@ -215,3 +222,17 @@ class TeslemetryEnergyData:
         return self.battery_command_route is DispatchRoute.LOCAL or bool(
             metadata["energy_sites"].get(str(self.id), {}).get("paired")
         )
+
+
+def _has_readings(components: dict[str, Any], unit: BatteryUnit) -> bool:
+    """Return whether the local components payload has any reading of a battery unit."""
+    readings = battery_unit_readings(components, unit)
+    return any(
+        getattr(readings, item.name) is not None
+        for item in fields(readings)
+        if item.name != "pv_strings"
+    ) or any(
+        value is not None
+        for string in readings.pv_strings.values()
+        for value in (string.voltage, string.current, string.state)
+    )

@@ -2417,11 +2417,13 @@ async def test_local_follower_pv_string_sensors(
         {"din": follower_din, "disableReasons": []}
     )
     status["control"]["systemStatus"]["nominalFullPackEnergyWh"] = 28840
-    # A leader and one follower, each a Powerwall 3 with its own PCH row.
+    # A leader and one follower, each a Powerwall 3 with its own PCH row. A
+    # serialized row is an expansion, so the follower's row has no serial.
     components = deepcopy(POWERWALL_COMPONENTS)
     for kind in ("bms", "hvp"):
         components["components"][kind] = components["components"][kind][:2]
     components["components"]["hvp"][1]["partNumber"] = "1707000-30-L"
+    components["components"]["hvp"][1]["serialNumber"] = ""
     follower_pch = deepcopy(components["components"]["pch"][0])
     assert follower_pch["signals"][1]["name"] == "PCH_PvVoltageA"
     follower_pch["signals"][1]["value"] = 401.5
@@ -2458,6 +2460,78 @@ async def test_local_follower_pv_string_sensors(
         assert hass.states.get(entity.entity_id) == snapshot(
             name=f"{entity.entity_id}-state"
         )
+
+
+async def test_local_followers_without_readings_removed(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    mock_powerwall_status: AsyncMock,
+    mock_powerwall_components: AsyncMock,
+) -> None:
+    """Test followers the leader does not report get no device, and expansions do."""
+    follower_dins = ("1707000-30-L--TG10000000004E", "1707000-30-L--TG10000000005F")
+    status = deepcopy(POWERWALL_STATUS)
+    status["control"]["batteryBlocks"].extend(
+        {"din": din, "disableReasons": []} for din in follower_dins
+    )
+    # Three Powerwall 3s, each with an expansion. The leader reports only its
+    # own PCH and the four packs it can see: its own and the three expansions.
+    components = deepcopy(POWERWALL_COMPONENTS)
+    rows = components["components"]
+    rows["bms"][3] = deepcopy(rows["bms"][2])
+    rows["hvp"][3] = deepcopy(rows["hvp"][2]) | {"serialNumber": "TG10000000006G"}
+    mock_powerwall_status.side_effect = None
+    mock_powerwall_status.return_value = status
+    mock_powerwall_components.side_effect = None
+    mock_powerwall_components.return_value = components
+
+    entry = await setup_paired_platform(hass, [Platform.SENSOR])
+
+    # Devices and entities an earlier release created for the followers.
+    (subentry_id,) = entry.subentries
+    for din in follower_dins:
+        device = device_registry.async_get_or_create(
+            config_entry_id=entry.entry_id,
+            config_subentry_id=subentry_id,
+            identifiers={(DOMAIN, f"{SITE_ID}-{din}")},
+        )
+        entity_registry.async_get_or_create(
+            Platform.SENSOR,
+            DOMAIN,
+            f"{SITE_ID}-{din}-energy_remaining",
+            config_entry=entry,
+            config_subentry_id=subentry_id,
+            device_id=device.id,
+        )
+    with (
+        patch(
+            "custom_components.teslemetry._async_get_rsa_key_pem",
+            return_value=_TEST_RSA_KEY_PEM,
+        ),
+        patch("custom_components.teslemetry.PLATFORMS", [Platform.SENSOR]),
+    ):
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+
+    unit_ids = (*LOCAL_UNIT_IDS, "TG10000000006G")
+    assert {
+        identifier
+        for device in dr.async_entries_for_config_entry(device_registry, entry.entry_id)
+        for (_, identifier) in device.identifiers
+        if identifier.startswith(f"{SITE_ID}-")
+    } == {f"{SITE_ID}-{unit_id}" for unit_id in unit_ids}
+    assert entity_registry.async_get_entity_id(
+        Platform.SENSOR, DOMAIN, f"{SITE_ID}-TG10000000006G-energy_remaining"
+    )
+    for din in follower_dins:
+        assert not [
+            entity
+            for entity in er.async_entries_for_config_entry(
+                entity_registry, entry.entry_id
+            )
+            if entity.unique_id.startswith(f"{SITE_ID}-{din}-")
+        ]
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
