@@ -12,7 +12,7 @@ from homeassistant.helpers.entity_platform import async_get_platforms
 
 from .const import DOMAIN
 from .entity import TeslemetryVehicleCommandEntity, TeslemetryVehicleStreamEntity
-from .models import TeslemetryConfigEntry, TeslemetryVehicleData
+from .models import TeslemetryConfigEntry, TeslemetryEnergyData, TeslemetryVehicleData
 
 VEHICLE_REDACT = [
     "id",
@@ -41,6 +41,41 @@ VEHICLE_REDACT = [
 
 ENERGY_LIVE_REDACT = ["vin", "din"]
 ENERGY_INFO_REDACT = ["id", "installation_date", "din", "serial_number"]
+ENERGY_LOCAL_REDACT = [
+    "din",
+    "vin",
+    "serialNumber",
+    "serial_number",
+    "site_name",
+    "site_id",
+    "energy_site_id",
+    "latitude",
+    "longitude",
+    "address",
+    # No multi-Powerwall config.json has been seen, so likely contact and
+    # network keys are redacted too, at any depth. A bare "name" is kept: every
+    # component signal is named by it.
+    "email",
+    "phone",
+    "phone_number",
+    "first_name",
+    "last_name",
+    "customer",
+    "customer_name",
+    "installer",
+    "installer_name",
+    "contact",
+    "company",
+    "ssid",
+    "wifi_ssid",
+    "network_name",
+    "password",
+    "ip",
+    "ip_address",
+    "mac",
+    "mac_address",
+    "hostname",
+]
 
 SOURCE_STREAMING = "streaming"
 SOURCE_COMMAND = "command"
@@ -67,6 +102,25 @@ def _async_vehicle_entity_sources(
         else:
             sources[entry.entity_id] = SOURCE_ENABLED
     return dict(sorted(sources.items()))
+
+
+def _local_gateway_payloads(energysite: TeslemetryEnergyData) -> dict[str, Any] | None:
+    """Return the redacted payloads of a locally paired gateway, or None when unpaired."""
+    coordinators = {
+        "status": energysite.local_status_coordinator,
+        "components": energysite.local_components_coordinator,
+        "config": energysite.local_config_coordinator,
+    }
+    if None in coordinators.values():
+        return None
+    return async_redact_data(
+        {
+            key: coordinator.data
+            for key, coordinator in coordinators.items()
+            if coordinator is not None
+        },
+        ENERGY_LOCAL_REDACT,
+    )
 
 
 async def async_get_config_entry_diagnostics(
@@ -121,6 +175,7 @@ async def async_get_config_entry_diagnostics(
             else None,
             "info": async_redact_data(x.info_coordinator.data, ENERGY_INFO_REDACT),
             "history": x.history_coordinator.data if x.history_coordinator else None,
+            "local": _local_gateway_payloads(x),
         }
         for x in entry.runtime_data.energysites
     ]
