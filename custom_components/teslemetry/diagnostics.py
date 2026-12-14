@@ -47,9 +47,34 @@ ENERGY_LOCAL_REDACT = [
     "serialNumber",
     "serial_number",
     "site_name",
+    "site_id",
+    "energy_site_id",
     "latitude",
     "longitude",
     "address",
+    # No multi-Powerwall config.json has been seen, so likely contact and
+    # network keys are redacted too, at any depth. A bare "name" is kept: every
+    # component signal is named by it.
+    "email",
+    "phone",
+    "phone_number",
+    "first_name",
+    "last_name",
+    "customer",
+    "customer_name",
+    "installer",
+    "installer_name",
+    "contact",
+    "company",
+    "ssid",
+    "wifi_ssid",
+    "network_name",
+    "password",
+    "ip",
+    "ip_address",
+    "mac",
+    "mac_address",
+    "hostname",
 ]
 
 SOURCE_STREAMING = "streaming"

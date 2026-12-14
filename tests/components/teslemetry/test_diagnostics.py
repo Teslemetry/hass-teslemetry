@@ -21,7 +21,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from . import mock_config_entry, setup_paired_platform, setup_platform
-from .const import METADATA, METADATA_LEGACY, PRODUCTS
+from .const import METADATA, METADATA_LEGACY, POWERWALL_CONFIG, PRODUCTS
 
 VEHICLE_VIN = "LRW3F7EK4NC700000"
 STREAM_VIN = "LRW3F7EK4NC700001"
@@ -229,8 +229,17 @@ async def test_diagnostics_local_gateway(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     snapshot: SnapshotAssertion,
+    mock_powerwall_config: AsyncMock,
 ) -> None:
     """Test the local gateway payloads of a paired site, with identifiers redacted."""
+    config = deepcopy(POWERWALL_CONFIG)
+    config["installer"] = {"company": "Installer", "email": "installer@example.com"}
+    config["site_info"] |= {"customer_name": "Customer", "phone": "0400000000"}
+    config["networks"] = [
+        {"ssid": "Home", "ip_address": "192.168.1.2", "mac": "00:00:00:00:00:00"}
+    ]
+    mock_powerwall_config.side_effect = None
+    mock_powerwall_config.return_value = config
     entry = await setup_paired_platform(hass, [Platform.SENSOR])
 
     diag = await get_diagnostics_for_config_entry(hass, hass_client, entry)
@@ -239,7 +248,12 @@ async def test_diagnostics_local_gateway(
     assert local == snapshot
     assert local["status"]["control"]["batteryBlocks"][0]["din"] == "**REDACTED**"
     assert local["config"]["vin"] == "**REDACTED**"
-    assert local["config"]["site_info"]["site_name"] == "**REDACTED**"
+    assert local["config"]["installer"] == "**REDACTED**"
+    for key in ("site_name", "customer_name", "phone"):
+        assert local["config"]["site_info"][key] == "**REDACTED**"
+    assert local["config"]["networks"] == [
+        dict.fromkeys(("ssid", "ip_address", "mac"), "**REDACTED**")
+    ]
     assert {
         hvp["serialNumber"] for hvp in local["components"]["components"]["hvp"]
     } == {"**REDACTED**", ""}
