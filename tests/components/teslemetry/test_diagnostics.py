@@ -20,7 +20,7 @@ from homeassistant.const import CONF_ADDRESS, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
-from . import mock_config_entry, setup_platform
+from . import mock_config_entry, setup_paired_platform, setup_platform
 from .const import METADATA, METADATA_LEGACY, PRODUCTS
 
 VEHICLE_VIN = "LRW3F7EK4NC700000"
@@ -223,3 +223,23 @@ async def test_diagnostics_bluetooth(
         diag = await get_diagnostics_for_config_entry(hass, hass_client, entry)
 
     assert diag["vehicles"][0]["bluetooth"] == snapshot
+
+
+async def test_diagnostics_local_gateway(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the local gateway payloads of a paired site, with identifiers redacted."""
+    entry = await setup_paired_platform(hass, [Platform.SENSOR])
+
+    diag = await get_diagnostics_for_config_entry(hass, hass_client, entry)
+
+    local = diag["energysites"][0]["local"]
+    assert local == snapshot
+    assert local["status"]["control"]["batteryBlocks"][0]["din"] == "**REDACTED**"
+    assert local["config"]["vin"] == "**REDACTED**"
+    assert local["config"]["site_info"]["site_name"] == "**REDACTED**"
+    assert {
+        hvp["serialNumber"] for hvp in local["components"]["components"]["hvp"]
+    } == {"**REDACTED**", ""}

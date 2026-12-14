@@ -311,6 +311,7 @@
             }),
           ]),
         }),
+        'local': None,
       }),
     ]),
     'scopes': list([
@@ -721,5 +722,664 @@
     'backend': 'router',
     'in_range': False,
     'paired': True,
+  })
+# ---
+# name: test_diagnostics_local_gateway
+  dict({
+    'components': dict({
+      'components': dict({
+        'baggr': list([
+          dict({
+            'activeAlerts': list([
+            ]),
+            'signals': list([
+              dict({
+                'boolValue': None,
+                'name': 'BAGGR_State',
+                'textValue': 'BAGGR_ACTIVE',
+                'timestamp': '2026-05-12T20:56:13+10:00',
+                'value': None,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'BAGGR_OperationRequest',
+                'textValue': 'BAGGR_NORMAL_OPERATION',
+                'timestamp': '2026-05-12T20:56:13+10:00',
+                'value': None,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'BAGGR_NumBatteriesConnected',
+                'textValue': None,
+                'timestamp': '2026-05-12T20:56:13+10:00',
+                'value': 3,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'BAGGR_NumBatteriesPresent',
+                'textValue': None,
+                'timestamp': '2026-05-12T20:56:13+10:00',
+                'value': 3,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'BAGGR_NumBatteriesExpected',
+                'textValue': None,
+                'timestamp': '2026-05-12T20:56:13+10:00',
+                'value': 3,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'BAGGR_LOG_BattConnectionStatus0',
+                'textValue': 'CONNECTED',
+                'timestamp': '2026-05-12T20:56:13+10:00',
+                'value': None,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'BAGGR_LOG_BattConnectionStatus1',
+                'textValue': 'CONNECTED',
+                'timestamp': '2026-05-12T20:56:13+10:00',
+                'value': None,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'BAGGR_LOG_BattConnectionStatus2',
+                'textValue': 'CONNECTED',
+                'timestamp': '2026-05-12T20:56:13+10:00',
+                'value': None,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'BAGGR_LOG_BattConnectionStatus3',
+                'textValue': 'NOT_TARGETED_NOT_PRESENT',
+                'timestamp': '2026-05-12T20:56:13+10:00',
+                'value': None,
+              }),
+            ]),
+          }),
+        ]),
+        'bms': list([
+          dict({
+            'activeAlerts': list([
+            ]),
+            'signals': list([
+              dict({
+                'boolValue': None,
+                'name': 'BMS_nominalEnergyRemaining',
+                'textValue': None,
+                'timestamp': '2026-05-12T20:56:13+10:00',
+                'value': 10.540000000000001,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'BMS_nominalFullPackEnergy',
+                'textValue': None,
+                'timestamp': '2026-05-12T20:56:13+10:00',
+                'value': 14.42,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'BMS_appGitHash',
+                'textValue': None,
+                'timestamp': None,
+                'value': None,
+              }),
+            ]),
+          }),
+          dict({
+            'activeAlerts': list([
+            ]),
+            'signals': list([
+              dict({
+                'boolValue': None,
+                'name': 'BMS_nominalEnergyRemaining',
+                'textValue': None,
+                'timestamp': '2026-05-12T20:56:13+10:00',
+                'value': 11.83,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'BMS_nominalFullPackEnergy',
+                'textValue': None,
+                'timestamp': '2026-05-12T20:56:13+10:00',
+                'value': 14.42,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'BMS_appGitHash',
+                'textValue': None,
+                'timestamp': None,
+                'value': None,
+              }),
+            ]),
+          }),
+          dict({
+            'activeAlerts': list([
+            ]),
+            'signals': list([
+              dict({
+                'boolValue': None,
+                'name': 'BMS_nominalEnergyRemaining',
+                'textValue': None,
+                'timestamp': '2026-05-12T20:56:13+10:00',
+                'value': 11.27,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'BMS_nominalFullPackEnergy',
+                'textValue': None,
+                'timestamp': '2026-05-12T20:56:13+10:00',
+                'value': 14.38,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'BMS_appGitHash',
+                'textValue': None,
+                'timestamp': None,
+                'value': None,
+              }),
+            ]),
+          }),
+          dict({
+            'activeAlerts': list([
+              dict({
+                'name': 'BMS_a037_SW_NVRAM_Config_Error',
+              }),
+              dict({
+                'name': 'BMS_a048_SW_HVP_HVI_Comms',
+              }),
+              dict({
+                'name': 'BMS_a083_Nvram_Filecache',
+              }),
+            ]),
+            'signals': list([
+              dict({
+                'boolValue': None,
+                'name': 'BMS_nominalEnergyRemaining',
+                'textValue': None,
+                'timestamp': None,
+                'value': None,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'BMS_nominalFullPackEnergy',
+                'textValue': None,
+                'timestamp': None,
+                'value': None,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'BMS_appGitHash',
+                'textValue': None,
+                'timestamp': None,
+                'value': None,
+              }),
+            ]),
+          }),
+        ]),
+        'hvp': list([
+          dict({
+            'activeAlerts': list([
+            ]),
+            'partNumber': '1800420-11-F',
+            'serialNumber': '**REDACTED**',
+            'signals': list([
+              dict({
+                'boolValue': None,
+                'name': 'HVP_State',
+                'textValue': 'HVP_ACTIVE',
+                'timestamp': '2026-05-12T20:56:13+10:00',
+                'value': None,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'HVP_appGitHash',
+                'textValue': '04d5dd98fb2037',
+                'timestamp': '2026-05-12T20:55:58+10:00',
+                'value': None,
+              }),
+            ]),
+          }),
+          dict({
+            'activeAlerts': list([
+            ]),
+            'partNumber': '1807000-20-B',
+            'serialNumber': '**REDACTED**',
+            'signals': list([
+              dict({
+                'boolValue': None,
+                'name': 'HVP_State',
+                'textValue': 'HVP_ACTIVE',
+                'timestamp': '2026-05-12T20:56:13+10:00',
+                'value': None,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'HVP_appGitHash',
+                'textValue': '04d5dd98fb2037',
+                'timestamp': '2026-05-12T20:56:04+10:00',
+                'value': None,
+              }),
+            ]),
+          }),
+          dict({
+            'activeAlerts': list([
+            ]),
+            'partNumber': '1807000-20-B',
+            'serialNumber': '**REDACTED**',
+            'signals': list([
+              dict({
+                'boolValue': None,
+                'name': 'HVP_State',
+                'textValue': 'HVP_ACTIVE',
+                'timestamp': '2026-05-12T20:56:13+10:00',
+                'value': None,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'HVP_appGitHash',
+                'textValue': '04d5dd98fb2037',
+                'timestamp': '2026-05-12T20:56:13+10:00',
+                'value': None,
+              }),
+            ]),
+          }),
+          dict({
+            'activeAlerts': list([
+            ]),
+            'partNumber': '',
+            'serialNumber': '',
+            'signals': list([
+              dict({
+                'boolValue': None,
+                'name': 'HVP_State',
+                'textValue': None,
+                'timestamp': None,
+                'value': None,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'HVP_appGitHash',
+                'textValue': None,
+                'timestamp': None,
+                'value': None,
+              }),
+            ]),
+          }),
+        ]),
+        'pch': list([
+          dict({
+            'activeAlerts': list([
+            ]),
+            'signals': list([
+              dict({
+                'boolValue': None,
+                'name': 'PCH_State',
+                'textValue': 'Pch_Active',
+                'timestamp': '2026-10-13T00:00:00+10:00',
+                'value': None,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'PCH_PvVoltageA',
+                'textValue': None,
+                'timestamp': '2026-10-13T00:00:00+10:00',
+                'value': 385.2,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'PCH_PvVoltageB',
+                'textValue': None,
+                'timestamp': '2026-10-13T00:00:00+10:00',
+                'value': 379.6,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'PCH_PvVoltageC',
+                'textValue': None,
+                'timestamp': '2026-10-13T00:00:00+10:00',
+                'value': 0.0,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'PCH_PvVoltageD',
+                'textValue': None,
+                'timestamp': '2026-10-13T00:00:00+10:00',
+                'value': 0.0,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'PCH_PvVoltageE',
+                'textValue': None,
+                'timestamp': '2026-10-13T00:00:00+10:00',
+                'value': 0.0,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'PCH_PvVoltageF',
+                'textValue': None,
+                'timestamp': '2026-10-13T00:00:00+10:00',
+                'value': 0.0,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'PCH_PvCurrentA',
+                'textValue': None,
+                'timestamp': '2026-10-13T00:00:00+10:00',
+                'value': 6.42,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'PCH_PvCurrentB',
+                'textValue': None,
+                'timestamp': '2026-10-13T00:00:00+10:00',
+                'value': 6.31,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'PCH_PvCurrentC',
+                'textValue': None,
+                'timestamp': '2026-10-13T00:00:00+10:00',
+                'value': 1.2e-16,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'PCH_PvCurrentD',
+                'textValue': None,
+                'timestamp': '2026-10-13T00:00:00+10:00',
+                'value': 0.0,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'PCH_PvCurrentE',
+                'textValue': None,
+                'timestamp': '2026-10-13T00:00:00+10:00',
+                'value': 0.0,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'PCH_PvCurrentF',
+                'textValue': None,
+                'timestamp': '2026-10-13T00:00:00+10:00',
+                'value': 0.0,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'PCH_PvState_A',
+                'textValue': 'Pv_Active',
+                'timestamp': '2026-10-13T00:00:00+10:00',
+                'value': None,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'PCH_PvState_B',
+                'textValue': 'Pv_Active',
+                'timestamp': '2026-10-13T00:00:00+10:00',
+                'value': None,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'PCH_PvState_C',
+                'textValue': 'Pv_Standby',
+                'timestamp': '2026-10-13T00:00:00+10:00',
+                'value': None,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'PCH_PvState_D',
+                'textValue': 'Pv_Standby',
+                'timestamp': '2026-10-13T00:00:00+10:00',
+                'value': None,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'PCH_PvState_E',
+                'textValue': 'Pv_Standby',
+                'timestamp': '2026-10-13T00:00:00+10:00',
+                'value': None,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'PCH_PvState_F',
+                'textValue': 'Pv_Standby',
+                'timestamp': '2026-10-13T00:00:00+10:00',
+                'value': None,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'PCH_SlowPvPowerSum',
+                'textValue': None,
+                'timestamp': '2026-10-13T00:00:00+10:00',
+                'value': 4868.0,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'PCH_BatteryPower',
+                'textValue': None,
+                'timestamp': '2026-10-13T00:00:00+10:00',
+                'value': 1020,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'PCH_AcRealPowerAB',
+                'textValue': None,
+                'timestamp': '2026-10-13T00:00:00+10:00',
+                'value': 880,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'PCH_AcVoltageAB',
+                'textValue': None,
+                'timestamp': '2026-10-13T00:00:00+10:00',
+                'value': 238.4,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'PCH_AcVoltageAN',
+                'textValue': None,
+                'timestamp': '2026-10-13T00:00:00+10:00',
+                'value': 118.8,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'PCH_AcVoltageBN',
+                'textValue': None,
+                'timestamp': '2026-10-13T00:00:00+10:00',
+                'value': 119.6,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'PCH_AcFrequency',
+                'textValue': None,
+                'timestamp': '2026-10-13T00:00:00+10:00',
+                'value': 50.0025,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'PCH_appGitHash',
+                'textValue': '4f924de839f0c4',
+                'timestamp': '2026-10-13T00:00:00+10:00',
+                'value': None,
+              }),
+            ]),
+          }),
+        ]),
+        'pws': list([
+          dict({
+            'activeAlerts': list([
+            ]),
+            'signals': list([
+              dict({
+                'boolValue': None,
+                'name': 'PWS_SelfTest',
+                'textValue': 'SELFTEST_STATE_DONE',
+                'timestamp': '2026-05-12T20:56:13+10:00',
+                'value': None,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'PWS_PeImpTestState',
+                'textValue': 'PE_IMPEDANCE_DONE',
+                'timestamp': '2026-05-12T20:56:13+10:00',
+                'value': None,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'PWS_PvIsoTestState',
+                'textValue': 'PV_ISOLATION_DONE',
+                'timestamp': '2026-05-12T20:56:13+10:00',
+                'value': None,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'PWS_RelaySelfTest_State',
+                'textValue': 'RELAY_SELFTEST_DONE',
+                'timestamp': '2026-05-12T20:56:13+10:00',
+                'value': None,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'PWS_MciTestState',
+                'textValue': 'MCI_MODULE_TEST_STANDBY',
+                'timestamp': '2026-05-12T20:56:13+10:00',
+                'value': None,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'PWS_appGitHash',
+                'textValue': '04d5dd98fb2037',
+                'timestamp': '2026-05-12T20:56:09+10:00',
+                'value': None,
+              }),
+              dict({
+                'boolValue': True,
+                'name': 'PWS_ProdSwitch_State',
+                'textValue': None,
+                'timestamp': '2026-05-12T20:56:13+10:00',
+                'value': None,
+              }),
+            ]),
+          }),
+        ]),
+      }),
+    }),
+    'config': dict({
+      'default_real_mode': 'self_consumption',
+      'site_info': dict({
+        'backup_reserve_percent': 20,
+        'country': 'Australia',
+        'customer_preferred_export_rule': 'battery_ok',
+        'distributor': 'Energex',
+        'grid_code': '50Hz_230V_1_SMC_ASNZS4777.2_2020_AUS_A',
+        'net_meter_mode': 'battery_ok',
+        'nominal_system_energy_ac': 13.5,
+        'nominal_system_power_ac': 5.8,
+        'region': 'ASNZS4777.2:2020_AUS_A',
+        'retailer': '*',
+        'site_name': '**REDACTED**',
+        'state': 'Queensland',
+        'timezone': 'Australia/Brisbane',
+        'utility': '*',
+      }),
+      'vin': '**REDACTED**',
+    }),
+    'status': dict({
+      'control': dict({
+        'batteryBlocks': list([
+          dict({
+            'din': '**REDACTED**',
+            'disableReasons': list([
+            ]),
+          }),
+        ]),
+        'islanding': dict({
+          'contactorClosed': True,
+          'customerIslandMode': 'BACKUP',
+          'gridOK': True,
+          'microGridOK': True,
+        }),
+        'meterAggregates': list([
+          dict({
+            'location': 'BATTERY',
+            'realPowerW': -1250,
+          }),
+          dict({
+            'location': 'SITE',
+            'realPowerW': 20,
+          }),
+          dict({
+            'location': 'LOAD',
+            'realPowerW': 1630,
+          }),
+          dict({
+            'location': 'SOLAR',
+            'realPowerW': 2860,
+          }),
+          dict({
+            'location': 'SOLAR_RGM',
+            'realPowerW': 2840,
+          }),
+          dict({
+            'location': 'GENERATOR',
+            'realPowerW': 0,
+          }),
+          dict({
+            'location': 'CONDUCTOR',
+            'realPowerW': 0,
+          }),
+        ]),
+        'siteShutdown': dict({
+          'isShutDown': False,
+          'reasons': list([
+          ]),
+        }),
+        'systemStatus': dict({
+          'nominalEnergyRemainingWh': 33650,
+          'nominalFullPackEnergyWh': 43200,
+        }),
+      }),
+      'esCan': dict({
+        'bus': dict({
+          'ISLANDER': dict({
+            'ISLAND_AcMeasurements': dict({
+              'ISLAND_FreqL1_Load': 50.01,
+              'ISLAND_FreqL1_Main': 50.01,
+              'ISLAND_FreqL2_Load': 50.01,
+              'ISLAND_FreqL2_Main': 50.01,
+              'ISLAND_FreqL3_Load': 50.01,
+              'ISLAND_FreqL3_Main': 50.03,
+              'ISLAND_GridState': 'ISLAND_GridState_Grid_Compliant',
+              'ISLAND_VL1N_Load': 239.5,
+              'ISLAND_VL1N_Main': 240.5,
+              'ISLAND_VL2N_Load': 7.5,
+              'ISLAND_VL2N_Main': 7.5,
+              'ISLAND_VL3N_Load': 1.5,
+              'ISLAND_VL3N_Main': 0.5,
+              'isComplete': True,
+              'isMIA': False,
+            }),
+          }),
+        }),
+        'firmwareUpdate': dict({
+          'isUpdating': False,
+          'msa': None,
+          'powerwalls': None,
+          'pvInverters': None,
+          'sync': None,
+        }),
+      }),
+      'pw3Can': dict({
+        'firmwareUpdate': dict({
+          'isUpdating': False,
+          'progress': None,
+        }),
+      }),
+      'system': dict({
+        'sitemanagerStatus': dict({
+          'isRunning': True,
+        }),
+      }),
+    }),
   })
 # ---
