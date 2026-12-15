@@ -313,9 +313,17 @@ class TeslemetryChargeOnSolarCoordinator(DataUpdateCoordinator[None]):
                     e,
                 )
                 return
+            # A failed or empty reply reads as off and 0%, so take only a set one.
             if (
-                feature := response["response"].get("getChargeOnSolarFeatureResponse")
-            ) is None:
+                not response["response"].get("result")
+                or (
+                    feature := response["response"].get(
+                        "getChargeOnSolarFeatureResponse"
+                    )
+                )
+                is None
+                or not feature.HasField("charge_on_solar")
+            ):
                 return
             self.vehicle.charge_on_solar_enabled = feature.charge_on_solar.enabled
             lower_limit = round(feature.charge_on_solar.lower_charge_limit)

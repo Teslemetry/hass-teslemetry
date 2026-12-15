@@ -924,6 +924,37 @@ async def test_charge_on_solar_bluetooth_read_unknown_charge_limit(
             1,
             id="no_settings",
         ),
+        pytest.param(
+            True,
+            {"return_value": AWAKE},
+            {
+                "return_value": {
+                    "response": {
+                        "result": True,
+                        "reason": "",
+                        "getChargeOnSolarFeatureResponse": (
+                            GetChargeOnSolarFeatureResponse()
+                        ),
+                    }
+                }
+            },
+            1,
+            id="empty_settings",
+        ),
+        pytest.param(
+            True,
+            {"return_value": AWAKE},
+            {
+                "return_value": {
+                    "response": {
+                        **_charge_on_solar_reply(False, 30)["response"],
+                        "result": False,
+                    }
+                }
+            },
+            1,
+            id="failed_with_settings",
+        ),
     ],
 )
 async def test_charge_on_solar_bluetooth_read_keeps_settings(
