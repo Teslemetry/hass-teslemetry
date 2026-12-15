@@ -292,46 +292,44 @@ class TeslemetryChargeOnSolarCoordinator(DataUpdateCoordinator[None]):
         if not await self.api.is_healthy():
             return
         bluetooth = self.api.primary
-        # Held so a command cannot land between the read and storing its result.
-        async with self.vehicle.charge_on_solar_lock:
-            try:
-                # The read is an infotainment request, which the Bluetooth backend
-                # wakes a sleeping car to answer, so read only an awake car.
-                status = await bluetooth.vehicle_state()
-                # A VCSEC error comes back as a result dict instead of a status.
-                if (
-                    not isinstance(status, VehicleStatus)
-                    or status.vehicleSleepStatus
-                    != VehicleSleepStatus_E.VEHICLE_SLEEP_STATUS_AWAKE
-                ):
-                    return
-                response = await bluetooth.get_charge_on_solar()
-            except (BleakError, TeslaFleetError, TimeoutError) as e:
-                LOGGER.debug(
-                    "Bluetooth read of charge on solar for %s failed: %s",
-                    self.vehicle.vin,
-                    e,
-                )
-                return
-            # A failed or empty reply reads as off and 0%, so take only a set one.
+        # Read without the lock so a slow read cannot hold up a command; a read
+        # that overlaps a setting change is discarded instead.
+        writes = self.vehicle.charge_on_solar_writes
+        try:
+            # The read is an infotainment request, which the Bluetooth backend
+            # wakes a sleeping car to answer, so read only an awake car.
+            status = await bluetooth.vehicle_state()
+            # A VCSEC error comes back as a result dict instead of a status.
             if (
-                not response["response"].get("result")
-                or (
-                    feature := response["response"].get(
-                        "getChargeOnSolarFeatureResponse"
-                    )
-                )
-                is None
-                or not feature.HasField("charge_on_solar")
+                not isinstance(status, VehicleStatus)
+                or status.vehicleSleepStatus
+                != VehicleSleepStatus_E.VEHICLE_SLEEP_STATUS_AWAKE
             ):
                 return
-            self.vehicle.charge_on_solar_enabled = feature.charge_on_solar.enabled
-            lower_limit = round(feature.charge_on_solar.lower_charge_limit)
-            # Capped like a sent lower limit, so the number shows what the switch sends.
-            if (charge_limit := self.vehicle.charge_limit_soc) is not None:
-                lower_limit = min(lower_limit, charge_limit)
-            self.vehicle.charge_on_solar_lower_limit = lower_limit
-            self.store.async_save(self.vehicle)
+            response = await bluetooth.get_charge_on_solar()
+        except (BleakError, TeslaFleetError, TimeoutError) as e:
+            LOGGER.debug(
+                "Bluetooth read of charge on solar for %s failed: %s",
+                self.vehicle.vin,
+                e,
+            )
+            return
+        # A failed or empty reply reads as off and 0%, so take only a set one.
+        if (
+            writes != self.vehicle.charge_on_solar_writes
+            or not response["response"].get("result")
+            or (feature := response["response"].get("getChargeOnSolarFeatureResponse"))
+            is None
+            or not feature.HasField("charge_on_solar")
+        ):
+            return
+        self.vehicle.charge_on_solar_enabled = feature.charge_on_solar.enabled
+        lower_limit = round(feature.charge_on_solar.lower_charge_limit)
+        # Capped like a sent lower limit, so the number shows what the switch sends.
+        if (charge_limit := self.vehicle.charge_limit_soc) is not None:
+            lower_limit = min(lower_limit, charge_limit)
+        self.vehicle.charge_on_solar_lower_limit = lower_limit
+        self.store.async_save(self.vehicle)
 
 
 def _index_wall_connectors(data: dict[str, Any]) -> dict[str, Any]:

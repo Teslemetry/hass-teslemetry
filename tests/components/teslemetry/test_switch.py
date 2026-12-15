@@ -1,5 +1,6 @@
 """Test the Teslemetry switch platform."""
 
+import asyncio
 from collections.abc import Generator
 from copy import deepcopy
 from datetime import timedelta
@@ -1007,6 +1008,56 @@ async def test_charge_on_solar_bluetooth_read_interval(
     await hass.async_block_till_done()
     assert bluetooth_vehicle.get_charge_on_solar.call_count == 2
     _assert_charge_on_solar(hass, STATE_ON, "45")
+
+
+async def test_charge_on_solar_command_during_bluetooth_read(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+    mock_bluetooth_vehicle: tuple[AsyncMock, MagicMock],
+) -> None:
+    """Test a command does not wait for a slow Bluetooth read, and the read is dropped."""
+    bluetooth_vehicle, ble_lookup = mock_bluetooth_vehicle
+    await _async_setup_stored_charge_on_solar(
+        hass, hass_storage, mock_ble_config_entry()
+    )
+    read_started = asyncio.Event()
+    release_read = asyncio.Event()
+
+    async def slow_read() -> dict[str, Any]:
+        read_started.set()
+        await release_read.wait()
+        return _charge_on_solar_reply(True, 45)
+
+    bluetooth_vehicle.get_charge_on_solar.side_effect = slow_read
+    freezer.tick(timedelta(minutes=20))
+    async_fire_time_changed(hass)
+    await read_started.wait()
+
+    # The vehicle leaves Bluetooth range, so the command goes over the cloud.
+    ble_lookup.return_value = None
+    with patch(
+        "tesla_fleet_api.teslemetry.Vehicle.charge_on_solar",
+        return_value=COMMAND_OK,
+    ) as command:
+        turn_on = hass.async_create_task(
+            hass.services.async_call(
+                SWITCH_DOMAIN,
+                SERVICE_TURN_ON,
+                {ATTR_ENTITY_ID: SWITCH_CHARGE_ON_SOLAR},
+                blocking=True,
+            )
+        )
+        for _ in range(20):
+            await asyncio.sleep(0)
+        command_done = turn_on.done()
+        release_read.set()
+        await hass.async_block_till_done()
+
+    assert command_done
+    command.assert_called_once()
+    # The read overlapped the command, so its result is dropped.
+    _assert_charge_on_solar(hass, STATE_ON, "30")
 
 
 async def test_charge_on_solar_never_read_over_cloud(

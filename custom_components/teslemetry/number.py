@@ -485,6 +485,7 @@ class TeslemetryChargeOnSolarLowerLimitNumberEntity(
         value = int(value)
 
         async with self.vehicle.charge_on_solar_lock:
+            self.vehicle.charge_on_solar_writes += 1
             if not self.vehicle.charge_on_solar_enabled:
                 self._async_store_lower_limit(value)
                 self.async_write_ha_state()
