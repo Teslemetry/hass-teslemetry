@@ -1202,6 +1202,20 @@
                 'timestamp': '2026-10-13T00:00:00+10:00',
                 'value': None,
               }),
+              dict({
+                'boolValue': None,
+                'name': 'PCH_packageSerialNumber_high',
+                'textValue': '**REDACTED**',
+                'timestamp': None,
+                'value': None,
+              }),
+              dict({
+                'boolValue': None,
+                'name': 'PCH_packageSerialNumber_low',
+                'textValue': '**REDACTED**',
+                'timestamp': None,
+                'value': None,
+              }),
             ]),
           }),
         ]),
@@ -1267,6 +1281,14 @@
     'config': dict({
       'default_real_mode': 'self_consumption',
       'installer': '**REDACTED**',
+      'meters': list([
+        dict({
+          'connection': dict({
+            'device_serial': '**REDACTED**',
+            'short_id': '**REDACTED**',
+          }),
+        }),
+      ]),
       'networks': list([
         dict({
           'ip_address': '**REDACTED**',
@@ -1369,6 +1391,9 @@
               'isComplete': True,
               'isMIA': False,
             }),
+          }),
+          'MSA': dict({
+            'packageSerialNumber': '**REDACTED**',
           }),
         }),
         'firmwareUpdate': dict({

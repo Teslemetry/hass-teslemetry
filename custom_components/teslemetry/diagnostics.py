@@ -4,7 +4,7 @@ from typing import Any
 
 from tesla_fleet_api.router import VehicleRouter
 
-from homeassistant.components.diagnostics import async_redact_data
+from homeassistant.components.diagnostics import REDACTED, async_redact_data
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import Entity
@@ -46,6 +46,9 @@ ENERGY_LOCAL_REDACT = [
     "vin",
     "serialNumber",
     "serial_number",
+    "packageSerialNumber",
+    "device_serial",
+    "short_id",
     "site_name",
     "site_id",
     "energy_site_id",
@@ -77,6 +80,10 @@ ENERGY_LOCAL_REDACT = [
     "hostname",
 ]
 
+# Component signals are a list of name and value pairs, so key redaction misses
+# the ones whose name marks them as a serial number.
+SIGNAL_REDACT = "packageSerialNumber"
+
 SOURCE_STREAMING = "streaming"
 SOURCE_COMMAND = "command"
 SOURCE_ENABLED = "enabled"
@@ -104,6 +111,20 @@ def _async_vehicle_entity_sources(
     return dict(sorted(sources.items()))
 
 
+def _redact_serial_signals(data: Any) -> Any:
+    """Redact the values of component signals named as a serial number."""
+    if isinstance(data, list):
+        return [_redact_serial_signals(item) for item in data]
+    if not isinstance(data, dict):
+        return data
+    if SIGNAL_REDACT in str(data.get("name", "")):
+        return {
+            key: REDACTED if key in ("value", "textValue") and value else value
+            for key, value in data.items()
+        }
+    return {key: _redact_serial_signals(value) for key, value in data.items()}
+
+
 def _local_gateway_payloads(energysite: TeslemetryEnergyData) -> dict[str, Any] | None:
     """Return the redacted payloads of a locally paired gateway, or None when unpaired."""
     coordinators = {
@@ -113,13 +134,15 @@ def _local_gateway_payloads(energysite: TeslemetryEnergyData) -> dict[str, Any] 
     }
     if None in coordinators.values():
         return None
-    return async_redact_data(
-        {
-            key: coordinator.data
-            for key, coordinator in coordinators.items()
-            if coordinator is not None
-        },
-        ENERGY_LOCAL_REDACT,
+    return _redact_serial_signals(
+        async_redact_data(
+            {
+                key: coordinator.data
+                for key, coordinator in coordinators.items()
+                if coordinator is not None
+            },
+            ENERGY_LOCAL_REDACT,
+        )
     )
 
 
