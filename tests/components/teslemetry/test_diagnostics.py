@@ -21,7 +21,14 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from . import mock_config_entry, setup_paired_platform, setup_platform
-from .const import METADATA, METADATA_LEGACY, POWERWALL_CONFIG, PRODUCTS
+from .const import (
+    METADATA,
+    METADATA_LEGACY,
+    POWERWALL_COMPONENTS,
+    POWERWALL_CONFIG,
+    POWERWALL_STATUS,
+    PRODUCTS,
+)
 
 VEHICLE_VIN = "LRW3F7EK4NC700000"
 STREAM_VIN = "LRW3F7EK4NC700001"
@@ -230,6 +237,8 @@ async def test_diagnostics_local_gateway(
     hass_client: ClientSessionGenerator,
     snapshot: SnapshotAssertion,
     mock_powerwall_config: AsyncMock,
+    mock_powerwall_status: AsyncMock,
+    mock_powerwall_components: AsyncMock,
 ) -> None:
     """Test the local gateway payloads of a paired site, with identifiers redacted."""
     config = deepcopy(POWERWALL_CONFIG)
@@ -238,8 +247,27 @@ async def test_diagnostics_local_gateway(
     config["networks"] = [
         {"ssid": "Home", "ip_address": "192.168.1.2", "mac": "00:00:00:00:00:00"}
     ]
+    config["meters"] = [{"connection": {"short_id": "1234", "device_serial": "ABC123"}}]
     mock_powerwall_config.side_effect = None
     mock_powerwall_config.return_value = config
+    status = deepcopy(POWERWALL_STATUS)
+    status["esCan"]["bus"]["MSA"] = {"packageSerialNumber": "TG000000000000"}
+    mock_powerwall_status.side_effect = None
+    mock_powerwall_status.return_value = status
+    components = deepcopy(POWERWALL_COMPONENTS)
+    serial_signals = [
+        {
+            "boolValue": None,
+            "name": f"PCH_packageSerialNumber_{part}",
+            "textValue": "0x54473030",
+            "timestamp": None,
+            "value": None,
+        }
+        for part in ("high", "low")
+    ]
+    components["components"]["pch"][0]["signals"].extend(serial_signals)
+    mock_powerwall_components.side_effect = None
+    mock_powerwall_components.return_value = components
     entry = await setup_paired_platform(hass, [Platform.SENSOR])
 
     diag = await get_diagnostics_for_config_entry(hass, hass_client, entry)
@@ -257,3 +285,16 @@ async def test_diagnostics_local_gateway(
     assert {
         hvp["serialNumber"] for hvp in local["components"]["components"]["hvp"]
     } == {"**REDACTED**", ""}
+    assert local["config"]["meters"][0]["connection"] == dict.fromkeys(
+        ("short_id", "device_serial"), "**REDACTED**"
+    )
+    assert local["status"]["esCan"]["bus"]["MSA"] == {
+        "packageSerialNumber": "**REDACTED**"
+    }
+    pch_signals = local["components"]["components"]["pch"][0]["signals"]
+    assert [
+        signal["textValue"]
+        for signal in pch_signals
+        if signal["name"].startswith("PCH_packageSerialNumber_")
+    ] == ["**REDACTED**", "**REDACTED**"]
+    assert pch_signals[0]["textValue"] == "Pch_Active"
