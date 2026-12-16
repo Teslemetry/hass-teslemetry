@@ -40,7 +40,7 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import HomeAssistant, State
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er, frame
 from homeassistant.setup import async_setup_component
 
 from . import (
@@ -2193,6 +2193,49 @@ async def test_local_unit_sensors(
         assert device == snapshot(name=f"{unit_id}-device")
         assert device.config_subentry_id == subentry_id
         assert device.via_device_id == site.id
+
+
+async def test_local_unit_devices_stay_in_subentry_on_restart(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a restart leaves the battery unit devices in the paired subentry."""
+    entry = await setup_paired_platform(hass, [Platform.SENSOR])
+    (subentry_id,) = entry.subentries
+    entity_ids = _local_unit_entity_ids(entity_registry)
+    assert entity_ids
+
+    device_updates = async_capture_events(hass, dr.EVENT_DEVICE_REGISTRY_UPDATED)
+    frame._REPORTED_INTEGRATIONS.clear()
+    with (
+        patch(
+            "custom_components.teslemetry._async_get_rsa_key_pem",
+            return_value=_TEST_RSA_KEY_PEM,
+        ),
+        patch("custom_components.teslemetry.PLATFORMS", [Platform.SENSOR]),
+    ):
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert not [
+        event
+        for event in device_updates
+        if event.data["action"] == "update"
+        and "config_subentry_id" in event.data["changes"]
+    ]
+    assert "different config subentry" not in caplog.text
+    for unit_id in LOCAL_UNIT_IDS:
+        assert (
+            device := device_registry.async_get_device_by_identifier(
+                (DOMAIN, f"{SITE_ID}-{unit_id}"), entry.entry_id
+            )
+        )
+        assert device.config_subentry_id == subentry_id
+    assert _local_unit_entity_ids(entity_registry) == entity_ids
+    for entity_id in entity_ids:
+        assert entity_registry.async_get(entity_id).config_subentry_id == subentry_id
 
 
 @pytest.mark.parametrize(

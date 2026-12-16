@@ -972,7 +972,8 @@ def hacs_migrate_subentry_entities(
     energy entity and device under a generated config subentry; the current
     model keeps cloud entities and devices on the main entry and uses subentries
     only as optional local-control holders. Move every registry record still
-    bound to one of this entry's subentries back onto the main entry, leaving
+    bound to one of this entry's subentries back onto the main entry, except a
+    paired energy site's battery unit devices and their entities, leaving
     unique IDs, entity IDs, and the subentry objects and their pairing
     credentials untouched. Idempotent.
     """
@@ -983,16 +984,37 @@ def hacs_migrate_subentry_entities(
     entity_registry = er.async_get(hass)
     device_registry = dr.async_get(hass)
 
+    # A paired energy site's battery unit devices and their entities belong to
+    # its subentry in the current model: leave them where they are.
+    unit_prefixes = {
+        subentry.subentry_id: f"{subentry.unique_id}-"
+        for subentry in entry.subentries.values()
+        if subentry.subentry_type == SUBENTRY_TYPE_ENERGY_SITE
+    }
+    unit_device_ids = {
+        device.id
+        for device in dr.async_entries_for_config_entry(device_registry, entry.entry_id)
+        if (prefix := unit_prefixes.get(getattr(device, "config_subentry_id", None)))
+        and any(
+            domain == DOMAIN and identifier.startswith(prefix)
+            for domain, identifier in device.identifiers
+        )
+    }
+
     # Clear each entity's subentry before moving its device: the registry
     # cascade-deletes an entity left pointing at the subentry its device moves
     # off, which would detach the user's recorder history behind a new entity ID.
     for reg_entry in er.async_entries_for_config_entry(entity_registry, entry.entry_id):
+        if reg_entry.device_id in unit_device_ids:
+            continue
         if reg_entry.config_subentry_id in subentry_ids:
             entity_registry.async_update_entity(
                 reg_entry.entity_id, config_subentry_id=None
             )
 
     for device in dr.async_entries_for_config_entry(device_registry, entry.entry_id):
+        if device.id in unit_device_ids:
+            continue
         if hasattr(device, "config_subentry_id"):
             # Single-owner device registry (core dev): one move to the main entry.
             if device.config_subentry_id in subentry_ids:
