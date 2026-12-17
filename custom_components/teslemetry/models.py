@@ -108,6 +108,8 @@ class TeslemetryVehicleData:
     charge_on_solar_lower_limit: int = CHARGE_ON_SOLAR_LOWER_LIMIT_DEFAULT
     charge_on_solar_enabled: bool | None = None
     charge_on_solar_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    # Counts setting changes, so a Bluetooth read that overlaps one is discarded.
+    charge_on_solar_writes: int = 0
     charge_on_solar_coordinator: TeslemetryChargeOnSolarCoordinator | None = None
 
     @property
