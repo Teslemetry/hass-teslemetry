@@ -20,7 +20,7 @@ from homeassistant.loader import async_get_integration
 
 from .const import DOMAIN, LOGGER
 
-OTLP_ENDPOINT = "https://clickstack.teslemetry.com/v1/logs"
+OTLP_ENDPOINT = "https://otel.teslemetry.com/v1/logs"
 
 # Config-entry option key for the durable, DEBUG-independent shipping opt-in.
 CONF_SHIP_LOGS_TO_CLICKSTACK = "ship_logs_to_clickstack"

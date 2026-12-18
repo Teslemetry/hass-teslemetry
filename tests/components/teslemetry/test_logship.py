@@ -190,7 +190,7 @@ async def test_flush_posts_correct_request(
 
     assert aioclient_mock.call_count == 1
     _method, url, data, headers = aioclient_mock.mock_calls[0]
-    assert str(url) == OTLP_ENDPOINT
+    assert str(url) == "https://otel.teslemetry.com/v1/logs"
     assert headers["authorization"] == INGEST_KEY
 
     log_record = data["resourceLogs"][0]["scopeLogs"][0]["logRecords"][0]
