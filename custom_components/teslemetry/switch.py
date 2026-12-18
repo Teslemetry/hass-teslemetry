@@ -497,8 +497,7 @@ class TeslemetryChargeOnSolarSwitchEntity(TeslemetryChargeOnSolarEntity, SwitchE
 
     async def _async_set_charge_on_solar(self, enabled: bool) -> None:
         """Set charge-on-solar mode, omitting the upper bound if it isn't known yet."""
-        async with self.vehicle.charge_on_solar_lock:
-            self.vehicle.charge_on_solar_writes += 1
+        async with self.vehicle.async_charge_on_solar_change():
             await async_set_charge_on_solar(
                 partial(handle_vehicle_command, self.hass, self.config_entry),
                 self.api,

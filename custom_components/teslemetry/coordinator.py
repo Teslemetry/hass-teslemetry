@@ -293,7 +293,9 @@ class TeslemetryChargeOnSolarCoordinator(DataUpdateCoordinator[None]):
             return
         bluetooth = self.api.primary
         # Read without the lock so a slow read cannot hold up a command; a read
-        # that overlaps a setting change is discarded instead.
+        # that overlaps any part of a setting change is discarded instead. A
+        # change ending during the read moves the count, and one still running
+        # when the read ends holds the lock.
         writes = self.vehicle.charge_on_solar_writes
         try:
             # The read is an infotainment request, whose handshake the Bluetooth
@@ -322,6 +324,7 @@ class TeslemetryChargeOnSolarCoordinator(DataUpdateCoordinator[None]):
         # A failed or empty reply reads as off and 0%, so take only a set one.
         if (
             writes != self.vehicle.charge_on_solar_writes
+            or self.vehicle.charge_on_solar_lock.locked()
             or not response["response"].get("result")
             or (feature := response["response"].get("getChargeOnSolarFeatureResponse"))
             is None
