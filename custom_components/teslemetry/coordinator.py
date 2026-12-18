@@ -296,8 +296,8 @@ class TeslemetryChargeOnSolarCoordinator(DataUpdateCoordinator[None]):
         # that overlaps a setting change is discarded instead.
         writes = self.vehicle.charge_on_solar_writes
         try:
-            # The read is an infotainment request, which the Bluetooth backend
-            # wakes a sleeping car to answer, so read only an awake car.
+            # The read is an infotainment request, whose handshake the Bluetooth
+            # backend wakes a sleeping car to answer, so read only an awake car.
             status = await bluetooth.vehicle_state()
             # A VCSEC error comes back as a result dict instead of a status.
             if (
@@ -306,6 +306,11 @@ class TeslemetryChargeOnSolarCoordinator(DataUpdateCoordinator[None]):
                 != VehicleSleepStatus_E.VEHICLE_SLEEP_STATUS_AWAKE
             ):
                 return
+            # The car can fall asleep after that check, and only the read's own
+            # handshake would wake it. This handshake fails on a sleeping car
+            # instead, and the session it opens lasts as long as the backend,
+            # so the read never handshakes and only times out on a sleeping car.
+            await bluetooth.handshakeInfotainment()
             response = await bluetooth.get_charge_on_solar()
         except (BleakError, TeslaFleetError, TimeoutError) as e:
             LOGGER.debug(

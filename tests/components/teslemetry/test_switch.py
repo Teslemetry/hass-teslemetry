@@ -8,11 +8,17 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from bleak.exc import BleakError
+from cryptography.hazmat.primitives.asymmetric import ec
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
-from tesla_fleet_api.exceptions import InvalidCommand, InvalidRequest, TeslaFleetError
+from tesla_fleet_api.exceptions import (
+    BluetoothTimeout,
+    InvalidCommand,
+    InvalidRequest,
+    TeslaFleetError,
+)
 from tesla_fleet_api.tesla.vehicle.bluetooth import VehicleBluetooth
 
 # pylint: disable-next=no-name-in-module
@@ -979,6 +985,48 @@ async def test_charge_on_solar_bluetooth_read_keeps_settings(
 
     assert bluetooth_vehicle.get_charge_on_solar.call_count == read_count
     bluetooth_vehicle.wake_up.assert_not_called()
+    _assert_charge_on_solar(hass, STATE_ON, "20")
+
+
+async def test_charge_on_solar_bluetooth_read_never_wakes_car_falling_asleep(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Test a car that falls asleep after reporting awake is not woken for the read.
+
+    The wake happens inside the Bluetooth library, so this runs the real backend
+    with only its radio stood in: the security computer reports awake, then asleep,
+    and the asleep infotainment computer answers nothing.
+    """
+    bluetooth_vehicle = VehicleBluetooth(
+        MagicMock(),
+        VIN,
+        key=ec.generate_private_key(ec.SECP256R1()),
+        keepalive_interval=None,
+    )
+    states = iter([AWAKE])
+    with (
+        patch.object(
+            bluetooth_vehicle,
+            "vehicle_state",
+            AsyncMock(side_effect=lambda: next(states, ASLEEP)),
+        ),
+        patch.object(bluetooth_vehicle, "_send", side_effect=BluetoothTimeout),
+        patch.object(bluetooth_vehicle, "connect_if_needed"),
+        patch.object(bluetooth_vehicle, "wake_up") as wake_up,
+        patch(
+            "custom_components.teslemetry.async_ble_device_from_address",
+            return_value=MagicMock(),
+        ),
+        patch("custom_components.teslemetry.helpers.TeslaBluetooth") as parent,
+    ):
+        parent.return_value.get_private_key = AsyncMock()
+        parent.return_value.vehicles.createBluetooth.return_value = bluetooth_vehicle
+        await _async_setup_stored_charge_on_solar(
+            hass, hass_storage, mock_ble_config_entry()
+        )
+
+    wake_up.assert_not_called()
     _assert_charge_on_solar(hass, STATE_ON, "20")
 
 
