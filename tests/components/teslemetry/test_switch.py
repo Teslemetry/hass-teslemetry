@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Generator
 from copy import deepcopy
 from datetime import timedelta
+import logging
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -31,7 +32,11 @@ from tesla_protocol.command.car_server_pb2 import (
 from tesla_protocol.command.vcsec_pb2 import VehicleSleepStatus_E, VehicleStatus
 from teslemetry_stream import Signal
 
-from custom_components.teslemetry.const import DOMAIN, LABS_CHARGE_ON_SOLAR_FEATURE
+from custom_components.teslemetry.const import (
+    DOMAIN,
+    LABS_CHARGE_ON_SOLAR_FEATURE,
+    LOGGER,
+)
 from custom_components.teslemetry.coordinator import ENERGY_CONFIG_INTERVAL
 from homeassistant.components.labs import async_update_preview_feature
 from homeassistant.components.number import (
@@ -44,6 +49,7 @@ from homeassistant.components.switch import (
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
 )
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     STATE_OFF,
@@ -805,6 +811,7 @@ async def _async_setup_stored_charge_on_solar(
     hass_storage: dict[str, Any],
     entry: MockConfigEntry,
     charge_limit_soc: int | None = 80,
+    wait_for_read: bool = True,
 ) -> None:
     """Set up the charge-on-solar entities with the feature stored as enabled."""
     await _async_enable_charge_on_solar_preview_feature(hass)
@@ -824,7 +831,7 @@ async def _async_setup_stored_charge_on_solar(
         [Platform.SWITCH, Platform.NUMBER],
     ):
         await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done(wait_background_tasks=True)
+        await hass.async_block_till_done(wait_background_tasks=wait_for_read)
 
 
 def _assert_charge_on_solar(
@@ -927,6 +934,13 @@ async def test_charge_on_solar_bluetooth_read_unknown_charge_limit(
         pytest.param(
             True,
             {"return_value": AWAKE},
+            {"side_effect": TeslaFleetError},
+            1,
+            id="library_error",
+        ),
+        pytest.param(
+            True,
+            {"return_value": AWAKE},
             {"return_value": {"response": {"result": False, "reason": ""}}},
             1,
             id="no_settings",
@@ -967,13 +981,17 @@ async def test_charge_on_solar_bluetooth_read_unknown_charge_limit(
 async def test_charge_on_solar_bluetooth_read_keeps_settings(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
     mock_bluetooth_vehicle: tuple[AsyncMock, MagicMock],
     in_range: bool,
     vehicle_state: dict[str, Any],
     read: dict[str, Any],
     read_count: int,
 ) -> None:
-    """Test the stored settings are kept, never woken for, when Bluetooth cannot read them."""
+    """Test the stored settings are kept, never woken for, when Bluetooth cannot read them.
+
+    An unreadable vehicle is routine, so it must not be logged as an error.
+    """
     bluetooth_vehicle, ble_lookup = mock_bluetooth_vehicle
     ble_lookup.return_value = MagicMock() if in_range else None
     bluetooth_vehicle.vehicle_state.configure_mock(**vehicle_state)
@@ -986,6 +1004,12 @@ async def test_charge_on_solar_bluetooth_read_keeps_settings(
     assert bluetooth_vehicle.get_charge_on_solar.call_count == read_count
     bluetooth_vehicle.wake_up.assert_not_called()
     _assert_charge_on_solar(hass, STATE_ON, "20")
+    assert not [
+        record
+        for record in caplog.records
+        if record.levelno >= logging.ERROR
+        or (record.name == LOGGER.name and record.levelno >= logging.WARNING)
+    ]
 
 
 async def test_charge_on_solar_bluetooth_read_never_wakes_car_falling_asleep(
@@ -1106,6 +1130,117 @@ async def test_charge_on_solar_command_during_bluetooth_read(
     command.assert_called_once()
     # The read overlapped the command, so its result is dropped.
     _assert_charge_on_solar(hass, STATE_ON, "30")
+
+
+async def test_charge_on_solar_lower_limit_during_bluetooth_read(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+    mock_bluetooth_vehicle: tuple[AsyncMock, MagicMock],
+) -> None:
+    """Test a lower limit change does not wait for a slow Bluetooth read, and the read is dropped."""
+    bluetooth_vehicle, ble_lookup = mock_bluetooth_vehicle
+    bluetooth_vehicle.get_charge_on_solar.return_value = _charge_on_solar_reply(
+        True, 30
+    )
+    await _async_setup_stored_charge_on_solar(
+        hass, hass_storage, mock_ble_config_entry()
+    )
+    read_started = asyncio.Event()
+    release_read = asyncio.Event()
+
+    async def slow_read() -> dict[str, Any]:
+        read_started.set()
+        await release_read.wait()
+        return _charge_on_solar_reply(False, 45)
+
+    bluetooth_vehicle.get_charge_on_solar.side_effect = slow_read
+    freezer.tick(timedelta(minutes=20))
+    async_fire_time_changed(hass)
+    await read_started.wait()
+
+    # The vehicle leaves Bluetooth range, so the command goes over the cloud.
+    ble_lookup.return_value = None
+    with patch(
+        "tesla_fleet_api.teslemetry.Vehicle.charge_on_solar",
+        return_value=COMMAND_OK,
+    ) as command:
+        set_value = hass.async_create_task(
+            hass.services.async_call(
+                NUMBER_DOMAIN,
+                SERVICE_SET_VALUE,
+                {ATTR_ENTITY_ID: NUMBER_CHARGE_ON_SOLAR_LOWER_LIMIT, ATTR_VALUE: 35},
+                blocking=True,
+            )
+        )
+        for _ in range(20):
+            await asyncio.sleep(0)
+        command_done = set_value.done()
+        release_read.set()
+        await hass.async_block_till_done()
+
+    assert command_done
+    command.assert_called_once_with(
+        enabled=True, lower_charge_limit=35, upper_charge_limit=80
+    )
+    # The read overlapped the change, so its result is dropped.
+    _assert_charge_on_solar(hass, STATE_ON, "35")
+
+
+async def test_charge_on_solar_bluetooth_read_survives_restart(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    mock_bluetooth_vehicle: tuple[AsyncMock, MagicMock],
+) -> None:
+    """Test settings read over Bluetooth are kept over a reload with the vehicle out of range."""
+    bluetooth_vehicle, ble_lookup = mock_bluetooth_vehicle
+    entry = mock_ble_config_entry()
+    await _async_setup_stored_charge_on_solar(hass, hass_storage, entry)
+    _assert_charge_on_solar(hass, STATE_OFF, "30")
+
+    ble_lookup.return_value = None
+    with patch(
+        "custom_components.teslemetry.PLATFORMS",
+        [Platform.SWITCH, Platform.NUMBER],
+    ):
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert bluetooth_vehicle.get_charge_on_solar.call_count == 1
+    _assert_charge_on_solar(hass, STATE_OFF, "30")
+
+
+async def test_charge_on_solar_slow_bluetooth_read_does_not_hold_up_setup(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    mock_bluetooth_vehicle: tuple[AsyncMock, MagicMock],
+) -> None:
+    """Test setup finishes with the stored settings while the first read is unanswered."""
+    bluetooth_vehicle, _ = mock_bluetooth_vehicle
+    read_started = asyncio.Event()
+    release_read = asyncio.Event()
+
+    async def slow_read() -> dict[str, Any]:
+        read_started.set()
+        await release_read.wait()
+        return _charge_on_solar_reply(False, 30)
+
+    bluetooth_vehicle.get_charge_on_solar.side_effect = slow_read
+    entry = mock_ble_config_entry()
+
+    # Bounded so a setup that waits for the read fails instead of hanging.
+    async with asyncio.timeout(10):
+        await _async_setup_stored_charge_on_solar(
+            hass, hass_storage, entry, wait_for_read=False
+        )
+
+    assert read_started.is_set()
+    assert entry.state is ConfigEntryState.LOADED
+    _assert_charge_on_solar(hass, STATE_ON, "20")
+
+    release_read.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    _assert_charge_on_solar(hass, STATE_OFF, "30")
 
 
 async def test_charge_on_solar_never_read_over_cloud(
