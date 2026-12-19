@@ -1187,6 +1187,116 @@ async def test_charge_on_solar_lower_limit_during_bluetooth_read(
     _assert_charge_on_solar(hass, STATE_ON, "35")
 
 
+@pytest.mark.parametrize(
+    "read_ends_after_command",
+    [pytest.param(True, id="read_ends_after"), pytest.param(False, id="read_inside")],
+)
+@pytest.mark.parametrize(
+    ("setup_reply", "domain", "service", "data", "sent", "stale_reply", "lower_limit"),
+    [
+        pytest.param(
+            _charge_on_solar_reply(False, 30),
+            SWITCH_DOMAIN,
+            SERVICE_TURN_ON,
+            {ATTR_ENTITY_ID: SWITCH_CHARGE_ON_SOLAR},
+            {"enabled": True, "lower_charge_limit": 30, "upper_charge_limit": 80},
+            _charge_on_solar_reply(False, 45),
+            30,
+            id="switch",
+        ),
+        pytest.param(
+            _charge_on_solar_reply(True, 30),
+            NUMBER_DOMAIN,
+            SERVICE_SET_VALUE,
+            {ATTR_ENTITY_ID: NUMBER_CHARGE_ON_SOLAR_LOWER_LIMIT, ATTR_VALUE: 35},
+            {"enabled": True, "lower_charge_limit": 35, "upper_charge_limit": 80},
+            _charge_on_solar_reply(False, 30),
+            35,
+            id="lower_limit",
+        ),
+    ],
+)
+async def test_charge_on_solar_bluetooth_read_started_during_command(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+    mock_bluetooth_vehicle: tuple[AsyncMock, MagicMock],
+    read_ends_after_command: bool,
+    setup_reply: dict[str, Any],
+    domain: str,
+    service: str,
+    data: dict[str, Any],
+    sent: dict[str, Any],
+    stale_reply: dict[str, Any],
+    lower_limit: int,
+) -> None:
+    """Test a read started during a slow command is dropped, wherever it ends.
+
+    The car answers the read with its settings from before the command, which must
+    not replace the settings the command just sent.
+    """
+    bluetooth_vehicle, ble_lookup = mock_bluetooth_vehicle
+    bluetooth_vehicle.get_charge_on_solar.return_value = setup_reply
+    entry = mock_ble_config_entry()
+    await _async_setup_stored_charge_on_solar(hass, hass_storage, entry)
+    command_started = asyncio.Event()
+    release_command = asyncio.Event()
+
+    async def slow_command(**kwargs: Any) -> dict[str, Any]:
+        command_started.set()
+        await release_command.wait()
+        return COMMAND_OK
+
+    read_started = asyncio.Event()
+    release_read = asyncio.Event()
+
+    async def slow_read() -> dict[str, Any]:
+        read_started.set()
+        await release_read.wait()
+        return stale_reply
+
+    bluetooth_vehicle.get_charge_on_solar.side_effect = slow_read
+    # The vehicle is out of Bluetooth range for the command, so it goes over the
+    # cloud, and back in range for the read.
+    ble_lookup.return_value = None
+    with patch(
+        "tesla_fleet_api.teslemetry.Vehicle.charge_on_solar",
+        side_effect=slow_command,
+    ) as command:
+        call = hass.async_create_task(
+            hass.services.async_call(domain, service, data, blocking=True)
+        )
+        await command_started.wait()
+        ble_lookup.return_value = MagicMock()
+        freezer.tick(timedelta(minutes=20))
+        async_fire_time_changed(hass)
+        await read_started.wait()
+        if read_ends_after_command:
+            release_command.set()
+            await call
+            release_read.set()
+        else:
+            coordinator = entry.runtime_data.vehicles[0].charge_on_solar_coordinator
+            read_done = asyncio.Event()
+            unsubscribe = coordinator.async_add_listener(read_done.set)
+            release_read.set()
+            await read_done.wait()
+            unsubscribe()
+            release_command.set()
+            await call
+        # Fire the store's delayed write.
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    command.assert_called_once_with(**sent)
+    _assert_charge_on_solar(hass, STATE_ON, str(lower_limit))
+    assert hass_storage[f"{DOMAIN}.charge_on_solar.{entry.entry_id}"]["data"][VIN] == {
+        "enabled": True,
+        "lower_limit": lower_limit,
+        "charge_limit_soc": 80,
+    }
+
+
 async def test_charge_on_solar_bluetooth_read_survives_restart(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],

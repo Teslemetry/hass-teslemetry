@@ -1,6 +1,8 @@
 """The Teslemetry integration models."""
 
 import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, fields
 from typing import TYPE_CHECKING, Any
 
@@ -108,9 +110,24 @@ class TeslemetryVehicleData:
     charge_on_solar_lower_limit: int = CHARGE_ON_SOLAR_LOWER_LIMIT_DEFAULT
     charge_on_solar_enabled: bool | None = None
     charge_on_solar_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    # Counts setting changes, so a Bluetooth read that overlaps one is discarded.
+    # Counts finished setting changes, so a Bluetooth read that overlaps one is
+    # discarded.
     charge_on_solar_writes: int = 0
     charge_on_solar_coordinator: TeslemetryChargeOnSolarCoordinator | None = None
+
+    @asynccontextmanager
+    async def async_charge_on_solar_change(self) -> AsyncIterator[None]:
+        """Hold the charge-on-solar lock while changing a setting.
+
+        The change is counted when it ends, sent or not, so a Bluetooth read
+        that started before the end sees a new count, and one that ends while
+        the lock is held sees the lock.
+        """
+        async with self.charge_on_solar_lock:
+            try:
+                yield
+            finally:
+                self.charge_on_solar_writes += 1
 
     @property
     def polls_charge_limit(self) -> bool:
