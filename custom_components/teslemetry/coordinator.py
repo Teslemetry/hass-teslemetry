@@ -9,7 +9,6 @@ from functools import partial
 import logging
 from typing import TYPE_CHECKING, Any, override
 
-from bleak.exc import BleakError
 from tesla_fleet_api.const import VehicleDataEndpoint
 from tesla_fleet_api.exceptions import (
     Forbidden,
@@ -35,10 +34,8 @@ from tesla_fleet_api.tesla.powerwall import (
     PowerwallError,
 )
 from tesla_fleet_api.tesla.vehicle.bluetooth import VehicleBluetooth
+from tesla_fleet_api.tesla.vehicle.reads import CHARGE_ON_SOLAR, ChargeOnSolar
 from tesla_fleet_api.teslemetry import EnergySite, Teslemetry, Vehicle
-
-# pylint: disable-next=no-name-in-module
-from tesla_protocol.command.vcsec_pb2 import VehicleSleepStatus_E, VehicleStatus
 from teslemetry_stream import TeslemetryStream
 from teslemetry_stream.const import EnergyTotalsEvent, WallConnectorTotalsEvent
 
@@ -256,11 +253,12 @@ class TeslemetryVehicleDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
 
 class TeslemetryChargeOnSolarCoordinator(DataUpdateCoordinator[None]):
-    """Read a vehicle's charge-on-solar settings over Bluetooth.
+    """Refresh a vehicle's charge-on-solar settings over Bluetooth.
 
     The stream does not carry them and a cloud read is a paid command, so they
-    are only read over a Bluetooth link. A read that cannot be made keeps the
-    last known settings rather than failing the update.
+    are only read over Bluetooth. The router queues each read behind commands and
+    never wakes the vehicle for one. A read that cannot be made keeps the last
+    known settings rather than failing the update.
     """
 
     config_entry: TeslemetryConfigEntry
@@ -284,60 +282,32 @@ class TeslemetryChargeOnSolarCoordinator(DataUpdateCoordinator[None]):
         self.api = api
         self.vehicle = vehicle
         self.store = store
+        self._unregister_read = api.register_read(
+            CHARGE_ON_SOLAR, self._async_handle_read
+        )
+
+    @override
+    async def async_shutdown(self) -> None:
+        """Stop reading as well as refreshing."""
+        self._unregister_read()
+        await super().async_shutdown()
 
     @override
     async def _async_update_data(self) -> None:
-        """Read the settings if the vehicle is in range and awake."""
-        # The range check also hands the Bluetooth backend its current device.
-        if not await self.api.is_healthy():
-            return
-        bluetooth = self.api.primary
-        # Read without the lock so a slow read cannot hold up a command; a read
-        # that overlaps any part of a setting change is discarded instead. A
-        # change ending during the read moves the count, and one still running
-        # when the read ends holds the lock.
-        writes = self.vehicle.charge_on_solar_writes
-        try:
-            # The read is an infotainment request, whose handshake the Bluetooth
-            # backend wakes a sleeping car to answer, so read only an awake car.
-            status = await bluetooth.vehicle_state()
-            # A VCSEC error comes back as a result dict instead of a status.
-            if (
-                not isinstance(status, VehicleStatus)
-                or status.vehicleSleepStatus
-                != VehicleSleepStatus_E.VEHICLE_SLEEP_STATUS_AWAKE
-            ):
-                return
-            # The car can fall asleep after that check, and only the read's own
-            # handshake would wake it. This handshake fails on a sleeping car
-            # instead, and the session it opens lasts as long as the backend,
-            # so the read never handshakes and only times out on a sleeping car.
-            await bluetooth.handshakeInfotainment()
-            response = await bluetooth.get_charge_on_solar()
-        except (BleakError, TeslaFleetError, TimeoutError) as e:
-            LOGGER.debug(
-                "Bluetooth read of charge on solar for %s failed: %s",
-                self.vehicle.vin,
-                e,
-            )
-            return
-        # A failed or empty reply reads as off and 0%, so take only a set one.
-        if (
-            writes != self.vehicle.charge_on_solar_writes
-            or self.vehicle.charge_on_solar_lock.locked()
-            or not response["response"].get("result")
-            or (feature := response["response"].get("getChargeOnSolarFeatureResponse"))
-            is None
-            or not feature.HasField("charge_on_solar")
-        ):
-            return
-        self.vehicle.charge_on_solar_enabled = feature.charge_on_solar.enabled
-        lower_limit = round(feature.charge_on_solar.lower_charge_limit)
+        """Queue a read, whose settings arrive through the read callback."""
+        self.api.request_reads(CHARGE_ON_SOLAR)
+
+    @callback
+    def _async_handle_read(self, settings: ChargeOnSolar) -> None:
+        """Take the settings the vehicle reported."""
+        self.vehicle.charge_on_solar_enabled = settings.enabled
+        lower_limit = round(settings.lower_charge_limit)
         # Capped like a sent lower limit, so the number shows what the switch sends.
         if (charge_limit := self.vehicle.charge_limit_soc) is not None:
             lower_limit = min(lower_limit, charge_limit)
         self.vehicle.charge_on_solar_lower_limit = lower_limit
         self.store.async_save(self.vehicle)
+        self.async_update_listeners()
 
 
 def _index_wall_connectors(data: dict[str, Any]) -> dict[str, Any]:

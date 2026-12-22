@@ -1,5 +1,6 @@
 """Constants used by Teslemetry integration."""
 
+from datetime import timedelta
 from enum import StrEnum
 import logging
 
@@ -24,6 +25,9 @@ VEHICLE_KEY_FILE = "tesla_vehicle.key"
 BLE_PARENT_KEY = f"{DOMAIN}_ble_parent"
 BLE_PARENT_LOCK_KEY = f"{DOMAIN}_ble_parent_lock"
 BLE_DISCONNECT_TIMEOUT = 10
+# How long a vehicle must be out of Bluetooth range for its return to request
+# reads. Longer than the 15 idle minutes a car needs to fall asleep.
+BLE_MIN_ABSENCE = timedelta(minutes=20)
 BLE_ADVERTISEMENT_TIMEOUT = 5
 # Nearly all stream drops reconnect within a few seconds.
 STREAM_DISCONNECT_GRACE = 10

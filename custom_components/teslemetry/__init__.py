@@ -5,6 +5,7 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime
 from functools import partial
 import logging
+import math
 from pathlib import Path
 import re
 from typing import Any, Final, cast
@@ -34,9 +35,14 @@ from tesla_fleet_api.tesla.vehicle.bluetooth import VehicleBluetooth
 from tesla_fleet_api.tesla.vehicle.stream_glue import BleBroadcastStreamGlue, StreamSink
 from tesla_fleet_api.teslemetry import EnergySite, Teslemetry, Vehicle
 from tesla_fleet_api.teslemetry.energysite import TeslemetryEnergySite
-from teslemetry_stream import TeslemetryStream, TeslemetryStreamAuthenticationError
+from teslemetry_stream import (
+    TeslemetryStream,
+    TeslemetryStreamAuthenticationError,
+    TeslemetryStreamVehicle,
+)
 from teslemetry_stream.const import SseTopic
 
+from homeassistant.components import bluetooth
 from homeassistant.components.application_credentials import (
     ClientCredential,
     async_import_client_credential,
@@ -86,6 +92,7 @@ from homeassistant.helpers.update_coordinator import UpdateFailed
 from . import hacs_issue_registry
 from .const import (
     BLE_DISCONNECT_TIMEOUT,
+    BLE_MIN_ABSENCE,
     CHARGE_ON_SOLAR_LOWER_LIMIT_KEY,
     CHARGE_ON_SOLAR_SWITCH_KEY,
     CLIENT_ID,
@@ -109,6 +116,7 @@ from .const import (
     SUBENTRY_TYPE_VEHICLE,
     VEHICLE_ISSUE_KEY,
     VEHICLE_ISSUE_LEARN_MORE,
+    TeslemetryState,
 )
 from .coordinator import (
     TeslemetryChargeOnSolarCoordinator,
@@ -521,6 +529,76 @@ async def _async_resolve_vehicle_api(
     )
 
 
+@callback
+def _async_follow_awake(
+    entry: TeslemetryConfigEntry,
+    router: VehicleRouter,
+    stream_vehicle: TeslemetryStreamVehicle,
+) -> None:
+    """Tell the router when the stream shows the vehicle awake or asleep."""
+    connected: dict[str, bool] = {}
+
+    @callback
+    def _connectivity(interface: str, is_connected: bool) -> None:
+        connected[interface] = is_connected
+        if is_connected:
+            router.set_awake(True)
+        # Losing one network is not sleep: a car arriving home swaps cellular
+        # for Wi-Fi, and the other network may not have reported yet.
+        elif len(connected) == 2 and not any(connected.values()):
+            router.set_awake(False)
+
+    entry.async_on_unload(stream_vehicle.listen_State(router.set_awake))
+    entry.async_on_unload(
+        stream_vehicle.listen_Cellular(partial(_connectivity, "cellular"))
+    )
+    entry.async_on_unload(stream_vehicle.listen_Wifi(partial(_connectivity, "wifi")))
+
+
+@callback
+def _async_follow_range(
+    hass: HomeAssistant,
+    entry: TeslemetryConfigEntry,
+    router: VehicleRouter,
+    address: str,
+) -> None:
+    """Request reads when an awake vehicle comes back into Bluetooth range."""
+    # When the vehicle was last seen before going out of range; None in range.
+    left_at: float | None = (
+        None if bluetooth.async_address_present(hass, address) else -math.inf
+    )
+
+    @callback
+    def _seen(
+        service_info: bluetooth.BluetoothServiceInfoBleak,
+        change: bluetooth.BluetoothChange,
+    ) -> None:
+        nonlocal left_at
+        if left_at is None:
+            return
+        # A car parked at the edge of range comes and goes, and reading each time
+        # would keep it awake.
+        if service_info.time - left_at >= BLE_MIN_ABSENCE.total_seconds():
+            router.request_reads()
+        left_at = None
+
+    @callback
+    def _gone(service_info: bluetooth.BluetoothServiceInfoBleak) -> None:
+        nonlocal left_at
+        left_at = service_info.time
+
+    entry.async_on_unload(
+        bluetooth.async_register_callback(
+            hass,
+            _seen,
+            bluetooth.BluetoothCallbackMatcher(address=address),
+            # Any other mode would ask scanners to actively probe the vehicle.
+            bluetooth.BluetoothScanningMode.PASSIVE,
+        )
+    )
+    entry.async_on_unload(bluetooth.async_track_unavailable(hass, _gone, address))
+
+
 def _find_energy_subentry_id(entry: TeslemetryConfigEntry, site_id: int) -> str | None:
     """Return the user-added local-control subentry id bound to site_id, if any."""
     return next(
@@ -905,14 +983,10 @@ async def _async_setup_charge_on_solar(
         for vehicle in vehicles:
             # Only a Bluetooth router can read the settings without a paid command.
             if isinstance(vehicle.api, VehicleRouter):
-                coordinator = TeslemetryChargeOnSolarCoordinator(
-                    hass, entry, vehicle.api, vehicle, store
-                )
-                vehicle.charge_on_solar_coordinator = coordinator
-                entry.async_create_background_task(
-                    hass,
-                    coordinator.async_refresh(),
-                    f"Teslemetry charge-on-solar read {vehicle.vin}",
+                vehicle.charge_on_solar_coordinator = (
+                    TeslemetryChargeOnSolarCoordinator(
+                        hass, entry, vehicle.api, vehicle, store
+                    )
                 )
         return store
 
@@ -1329,6 +1403,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -
                     vehicle_api.primary, cast(StreamSink, stream_vehicle)
                 )
                 entry.async_on_unload(ble_broadcast_glue.stop)
+                vehicle_api.set_awake(product.get("state") == TeslemetryState.ONLINE)
+                _async_follow_awake(entry, vehicle_api, stream_vehicle)
+                if ble_address is not None:
+                    _async_follow_range(hass, entry, vehicle_api, ble_address)
 
             vehicles.append(
                 TeslemetryVehicleData(
@@ -1847,10 +1925,14 @@ async def async_unload_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) 
         # Release any on-demand Bluetooth link only after platforms unloaded, or the still-loaded entry's backends must keep working.
         for vehicle in entry.runtime_data.vehicles:
             if isinstance(vehicle.api, VehicleRouter):
+                # A read queued behind the disconnect would open the link again.
+                if (coordinator := vehicle.charge_on_solar_coordinator) is not None:
+                    await coordinator.async_shutdown()
                 try:
                     async with asyncio.timeout(BLE_DISCONNECT_TIMEOUT):
                         try:
-                            await vehicle.api.primary.disconnect()
+                            async with vehicle.api.turn():
+                                await vehicle.api.primary.disconnect()
                         except (BleakError, TeslaFleetError, TimeoutError) as err:
                             # Swallowed so one stuck link cannot block the
                             # unload, but warn: a leaked BLE connection can

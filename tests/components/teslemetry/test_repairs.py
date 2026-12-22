@@ -1028,6 +1028,39 @@ async def test_ble_key_fix_flow_handshake_succeeds(
 
 
 @pytest.mark.usefixtures("enable_bluetooth")
+async def test_ble_key_fix_flow_waits_for_running_bluetooth_traffic(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+) -> None:
+    """The key check takes its turn in the vehicle's queue.
+
+    The one-queue plan: everything sent to a vehicle over Bluetooth runs in sequence.
+    """
+    entry, bluetooth_vehicles = await _raise_ble_key_issue(hass)
+    bluetooth_vehicle = bluetooth_vehicles[VEHICLE_VIN]
+    router = next(
+        vehicle.api
+        for vehicle in entry.runtime_data.vehicles
+        if vehicle.vin == VEHICLE_VIN
+    )
+    client = await hass_client()
+    result = await start_repair_fix_flow(client, DOMAIN, BLE_KEY_ISSUE_ID)
+
+    async with router.turn():
+        submit = hass.async_create_task(
+            _submit_ble_key_fix_flow(client, result["flow_id"], MagicMock())
+        )
+        # Time for the request to reach the flow over the test server's socket.
+        done, _ = await asyncio.wait({submit}, timeout=0.5)
+        assert not done
+        bluetooth_vehicle.handshakeVehicleSecurity.assert_not_awaited()
+
+    result = await submit
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    bluetooth_vehicle.handshakeVehicleSecurity.assert_awaited_once_with()
+
+
+@pytest.mark.usefixtures("enable_bluetooth")
 @pytest.mark.parametrize(
     "key_error",
     [

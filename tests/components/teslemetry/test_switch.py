@@ -38,6 +38,7 @@ from custom_components.teslemetry.const import (
     LOGGER,
 )
 from custom_components.teslemetry.coordinator import ENERGY_CONFIG_INTERVAL
+from homeassistant.components.bluetooth import BluetoothChange
 from homeassistant.components.labs import async_update_preview_feature
 from homeassistant.components.number import (
     ATTR_VALUE,
@@ -77,6 +78,7 @@ from .const import (
     COMMAND_OK,
     CONFIG_JSON_APPLIED,
     METADATA,
+    PRODUCTS,
     VEHICLE_DATA_ALT,
     VIN,
 )
@@ -786,7 +788,17 @@ def _charge_on_solar_reply(enabled: bool, lower_limit: float) -> dict[str, Any]:
 
 
 @pytest.fixture
-def mock_bluetooth_vehicle() -> Generator[tuple[AsyncMock, MagicMock]]:
+def mock_online_products(mock_products: MagicMock) -> None:
+    """List the vehicle as online, so it is known to be awake at setup."""
+    products = deepcopy(PRODUCTS)
+    products["response"][0]["state"] = "online"
+    mock_products.return_value = products
+
+
+@pytest.fixture
+def mock_bluetooth_vehicle(
+    mock_online_products: None,
+) -> Generator[tuple[AsyncMock, MagicMock]]:
     """Back the paired vehicle with a Bluetooth double that is in range and awake."""
     bluetooth_vehicle = AsyncMock(spec=VehicleBluetooth)
     bluetooth_vehicle.vehicle_state.return_value = AWAKE
@@ -1012,6 +1024,7 @@ async def test_charge_on_solar_bluetooth_read_keeps_settings(
     ]
 
 
+@pytest.mark.usefixtures("mock_online_products")
 async def test_charge_on_solar_bluetooth_read_never_wakes_car_falling_asleep(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
@@ -1036,6 +1049,8 @@ async def test_charge_on_solar_bluetooth_read_never_wakes_car_falling_asleep(
             AsyncMock(side_effect=lambda: next(states, ASLEEP)),
         ),
         patch.object(bluetooth_vehicle, "_send", side_effect=BluetoothTimeout),
+        # The library waits this long for a booting infotainment computer.
+        patch.object(bluetooth_vehicle, "_infotainment_boot_timeout", 0.1),
         patch.object(bluetooth_vehicle, "connect_if_needed"),
         patch.object(bluetooth_vehicle, "wake_up") as wake_up,
         patch(
@@ -1082,29 +1097,46 @@ async def test_charge_on_solar_bluetooth_read_interval(
     _assert_charge_on_solar(hass, STATE_ON, "45")
 
 
-async def test_charge_on_solar_command_during_bluetooth_read(
+async def _async_start_slow_read(
     hass: HomeAssistant,
-    hass_storage: dict[str, Any],
     freezer: FrozenDateTimeFactory,
-    mock_bluetooth_vehicle: tuple[AsyncMock, MagicMock],
-) -> None:
-    """Test a command does not wait for a slow Bluetooth read, and the read is dropped."""
-    bluetooth_vehicle, ble_lookup = mock_bluetooth_vehicle
-    await _async_setup_stored_charge_on_solar(
-        hass, hass_storage, mock_ble_config_entry()
-    )
+    bluetooth_vehicle: AsyncMock,
+    reply: dict[str, Any],
+) -> asyncio.Event:
+    """Start the read due after 20 minutes, returning the event that lets it finish."""
     read_started = asyncio.Event()
     release_read = asyncio.Event()
 
     async def slow_read() -> dict[str, Any]:
         read_started.set()
         await release_read.wait()
-        return _charge_on_solar_reply(True, 45)
+        return reply
 
     bluetooth_vehicle.get_charge_on_solar.side_effect = slow_read
     freezer.tick(timedelta(minutes=20))
     async_fire_time_changed(hass)
-    await read_started.wait()
+    async with asyncio.timeout(10):
+        await read_started.wait()
+    return release_read
+
+
+async def test_charge_on_solar_command_during_bluetooth_read(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+    mock_bluetooth_vehicle: tuple[AsyncMock, MagicMock],
+) -> None:
+    """Test a command waits for a running Bluetooth read, then wins over it.
+
+    The one-queue plan for commands and reads: a running read always finishes.
+    """
+    bluetooth_vehicle, ble_lookup = mock_bluetooth_vehicle
+    await _async_setup_stored_charge_on_solar(
+        hass, hass_storage, mock_ble_config_entry()
+    )
+    release_read = await _async_start_slow_read(
+        hass, freezer, bluetooth_vehicle, _charge_on_solar_reply(False, 45)
+    )
 
     # The vehicle leaves Bluetooth range, so the command goes over the cloud.
     ble_lookup.return_value = None
@@ -1122,23 +1154,43 @@ async def test_charge_on_solar_command_during_bluetooth_read(
         )
         for _ in range(20):
             await asyncio.sleep(0)
-        command_done = turn_on.done()
+        command.assert_not_called()
         release_read.set()
-        await hass.async_block_till_done()
+        await turn_on
 
-    assert command_done
-    command.assert_called_once()
-    # The read overlapped the command, so its result is dropped.
-    _assert_charge_on_solar(hass, STATE_ON, "30")
+    # The command keeps the lower limit the read found in the vehicle.
+    command.assert_called_once_with(
+        enabled=True, lower_charge_limit=45, upper_charge_limit=80
+    )
+    _assert_charge_on_solar(hass, STATE_ON, "45")
 
 
+@pytest.mark.parametrize(
+    ("read_enabled", "sent", "switch_state"),
+    [
+        pytest.param(
+            True,
+            [{"enabled": True, "lower_charge_limit": 35, "upper_charge_limit": 80}],
+            STATE_ON,
+            id="on",
+        ),
+        # Turned off in the Tesla app: a new lower limit must not turn it on again.
+        pytest.param(False, [], STATE_OFF, id="turned_off"),
+    ],
+)
 async def test_charge_on_solar_lower_limit_during_bluetooth_read(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
     freezer: FrozenDateTimeFactory,
     mock_bluetooth_vehicle: tuple[AsyncMock, MagicMock],
+    read_enabled: bool,
+    sent: list[dict[str, Any]],
+    switch_state: str,
 ) -> None:
-    """Test a lower limit change does not wait for a slow Bluetooth read, and the read is dropped."""
+    """Test a lower limit change waits for a running Bluetooth read, then wins over it.
+
+    The one-queue plan for commands and reads: a running read always finishes.
+    """
     bluetooth_vehicle, ble_lookup = mock_bluetooth_vehicle
     bluetooth_vehicle.get_charge_on_solar.return_value = _charge_on_solar_reply(
         True, 30
@@ -1146,18 +1198,9 @@ async def test_charge_on_solar_lower_limit_during_bluetooth_read(
     await _async_setup_stored_charge_on_solar(
         hass, hass_storage, mock_ble_config_entry()
     )
-    read_started = asyncio.Event()
-    release_read = asyncio.Event()
-
-    async def slow_read() -> dict[str, Any]:
-        read_started.set()
-        await release_read.wait()
-        return _charge_on_solar_reply(False, 45)
-
-    bluetooth_vehicle.get_charge_on_solar.side_effect = slow_read
-    freezer.tick(timedelta(minutes=20))
-    async_fire_time_changed(hass)
-    await read_started.wait()
+    release_read = await _async_start_slow_read(
+        hass, freezer, bluetooth_vehicle, _charge_on_solar_reply(read_enabled, 45)
+    )
 
     # The vehicle leaves Bluetooth range, so the command goes over the cloud.
     ble_lookup.return_value = None
@@ -1175,24 +1218,17 @@ async def test_charge_on_solar_lower_limit_during_bluetooth_read(
         )
         for _ in range(20):
             await asyncio.sleep(0)
-        command_done = set_value.done()
+        command.assert_not_called()
         release_read.set()
-        await hass.async_block_till_done()
+        await set_value
 
-    assert command_done
-    command.assert_called_once_with(
-        enabled=True, lower_charge_limit=35, upper_charge_limit=80
-    )
-    # The read overlapped the change, so its result is dropped.
-    _assert_charge_on_solar(hass, STATE_ON, "35")
+    assert [call.kwargs for call in command.call_args_list] == sent
+    _assert_charge_on_solar(hass, switch_state, "35")
 
 
+@pytest.mark.parametrize("in_range", [True, False], ids=["in_range", "out_of_range"])
 @pytest.mark.parametrize(
-    "read_ends_after_command",
-    [pytest.param(True, id="read_ends_after"), pytest.param(False, id="read_inside")],
-)
-@pytest.mark.parametrize(
-    ("setup_reply", "domain", "service", "data", "sent", "stale_reply", "lower_limit"),
+    ("setup_reply", "domain", "service", "data", "sent", "lower_limit"),
     [
         pytest.param(
             _charge_on_solar_reply(False, 30),
@@ -1200,7 +1236,6 @@ async def test_charge_on_solar_lower_limit_during_bluetooth_read(
             SERVICE_TURN_ON,
             {ATTR_ENTITY_ID: SWITCH_CHARGE_ON_SOLAR},
             {"enabled": True, "lower_charge_limit": 30, "upper_charge_limit": 80},
-            _charge_on_solar_reply(False, 45),
             30,
             id="switch",
         ),
@@ -1210,30 +1245,29 @@ async def test_charge_on_solar_lower_limit_during_bluetooth_read(
             SERVICE_SET_VALUE,
             {ATTR_ENTITY_ID: NUMBER_CHARGE_ON_SOLAR_LOWER_LIMIT, ATTR_VALUE: 35},
             {"enabled": True, "lower_charge_limit": 35, "upper_charge_limit": 80},
-            _charge_on_solar_reply(False, 30),
             35,
             id="lower_limit",
         ),
     ],
 )
-async def test_charge_on_solar_bluetooth_read_started_during_command(
+async def test_charge_on_solar_bluetooth_read_due_during_command(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
     freezer: FrozenDateTimeFactory,
     mock_bluetooth_vehicle: tuple[AsyncMock, MagicMock],
-    read_ends_after_command: bool,
+    in_range: bool,
     setup_reply: dict[str, Any],
     domain: str,
     service: str,
     data: dict[str, Any],
     sent: dict[str, Any],
-    stale_reply: dict[str, Any],
     lower_limit: int,
 ) -> None:
-    """Test a read started during a slow command is dropped, wherever it ends.
+    """Test a read due during a slow command runs after it.
 
-    The car answers the read with its settings from before the command, which must
-    not replace the settings the command just sent.
+    Run any earlier, the car would answer with its settings from before the command,
+    which must not replace the settings the command just sent. The command always
+    goes over the cloud, so the router queues it whether or not the car is in range.
     """
     bluetooth_vehicle, ble_lookup = mock_bluetooth_vehicle
     bluetooth_vehicle.get_charge_on_solar.return_value = setup_reply
@@ -1241,24 +1275,22 @@ async def test_charge_on_solar_bluetooth_read_started_during_command(
     await _async_setup_stored_charge_on_solar(hass, hass_storage, entry)
     command_started = asyncio.Event()
     release_command = asyncio.Event()
+    car_reply = setup_reply
 
     async def slow_command(**kwargs: Any) -> dict[str, Any]:
+        nonlocal car_reply
         command_started.set()
         await release_command.wait()
+        car_reply = _charge_on_solar_reply(
+            kwargs["enabled"], kwargs["lower_charge_limit"]
+        )
         return COMMAND_OK
 
-    read_started = asyncio.Event()
-    release_read = asyncio.Event()
+    async def read() -> dict[str, Any]:
+        return car_reply
 
-    async def slow_read() -> dict[str, Any]:
-        read_started.set()
-        await release_read.wait()
-        return stale_reply
-
-    bluetooth_vehicle.get_charge_on_solar.side_effect = slow_read
-    # The vehicle is out of Bluetooth range for the command, so it goes over the
-    # cloud, and back in range for the read.
-    ble_lookup.return_value = None
+    bluetooth_vehicle.get_charge_on_solar.side_effect = read
+    ble_lookup.return_value = MagicMock() if in_range else None
     with patch(
         "tesla_fleet_api.teslemetry.Vehicle.charge_on_solar",
         side_effect=slow_command,
@@ -1270,31 +1302,205 @@ async def test_charge_on_solar_bluetooth_read_started_during_command(
         ble_lookup.return_value = MagicMock()
         freezer.tick(timedelta(minutes=20))
         async_fire_time_changed(hass)
-        await read_started.wait()
-        if read_ends_after_command:
-            release_command.set()
-            await call
-            release_read.set()
-        else:
-            coordinator = entry.runtime_data.vehicles[0].charge_on_solar_coordinator
-            read_done = asyncio.Event()
-            unsubscribe = coordinator.async_add_listener(read_done.set)
-            release_read.set()
-            await read_done.wait()
-            unsubscribe()
-            release_command.set()
-            await call
+        for _ in range(20):
+            await asyncio.sleep(0)
+        assert bluetooth_vehicle.get_charge_on_solar.call_count == 1
+        release_command.set()
+        await call
+        await hass.async_block_till_done(wait_background_tasks=True)
         # Fire the store's delayed write.
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
 
     command.assert_called_once_with(**sent)
+    assert bluetooth_vehicle.get_charge_on_solar.call_count == 2
     _assert_charge_on_solar(hass, STATE_ON, str(lower_limit))
     assert hass_storage[f"{DOMAIN}.charge_on_solar.{entry.entry_id}"]["data"][VIN] == {
         "enabled": True,
         "lower_limit": lower_limit,
         "charge_limit_soc": 80,
     }
+
+
+def _state_event(state: str) -> dict[str, Any]:
+    """Return a stream event reporting the vehicle's state."""
+    return {"vin": VIN, "createdAt": "2026-12-19T00:00:00.000Z", "state": state}
+
+
+def _connectivity_event(interface: str, status: str) -> dict[str, Any]:
+    """Return a stream event reporting one of the vehicle's networks."""
+    return {
+        "vin": VIN,
+        "createdAt": "2026-12-19T00:00:00.000Z",
+        "networkInterface": interface,
+        "status": status,
+    }
+
+
+@pytest.mark.parametrize(
+    ("asleep", "awake"),
+    [
+        pytest.param([_state_event("asleep")], _state_event("online"), id="state"),
+        pytest.param(
+            [
+                _connectivity_event("cellular", "DISCONNECTED"),
+                _connectivity_event("wifi", "DISCONNECTED"),
+            ],
+            _connectivity_event("cellular", "CONNECTED"),
+            id="cellular",
+        ),
+        pytest.param(
+            [
+                _connectivity_event("cellular", "DISCONNECTED"),
+                _connectivity_event("wifi", "DISCONNECTED"),
+            ],
+            _connectivity_event("wifi", "CONNECTED"),
+            id="wifi",
+        ),
+    ],
+)
+async def test_charge_on_solar_bluetooth_read_follows_stream(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+    mock_add_listener: MagicMock,
+    mock_bluetooth_vehicle: tuple[AsyncMock, MagicMock],
+    asleep: list[dict[str, Any]],
+    awake: dict[str, Any],
+) -> None:
+    """Test a car the stream shows asleep is left alone, and read once it wakes.
+
+    The one-queue plan: the stream's state and connectivity tell the router when the
+    car is awake.
+    """
+    bluetooth_vehicle, _ = mock_bluetooth_vehicle
+    await _async_setup_stored_charge_on_solar(
+        hass, hass_storage, mock_ble_config_entry()
+    )
+    bluetooth_vehicle.vehicle_state.reset_mock()
+    bluetooth_vehicle.get_charge_on_solar.return_value = _charge_on_solar_reply(
+        True, 45
+    )
+
+    for event in asleep:
+        mock_add_listener.send(event)
+    freezer.tick(timedelta(minutes=20))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    bluetooth_vehicle.vehicle_state.assert_not_called()
+    _assert_charge_on_solar(hass, STATE_OFF, "30")
+
+    mock_add_listener.send(awake)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    _assert_charge_on_solar(hass, STATE_ON, "45")
+
+
+async def test_charge_on_solar_bluetooth_read_survives_network_swap(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+    mock_add_listener: MagicMock,
+    mock_bluetooth_vehicle: tuple[AsyncMock, MagicMock],
+) -> None:
+    """Test an awake car that only loses one network keeps being read.
+
+    The one-queue plan: either network connected means the car is awake.
+    """
+    bluetooth_vehicle, _ = mock_bluetooth_vehicle
+    await _async_setup_stored_charge_on_solar(
+        hass, hass_storage, mock_ble_config_entry()
+    )
+    bluetooth_vehicle.get_charge_on_solar.return_value = _charge_on_solar_reply(
+        True, 45
+    )
+
+    mock_add_listener.send(_connectivity_event("wifi", "CONNECTED"))
+    mock_add_listener.send(_connectivity_event("cellular", "DISCONNECTED"))
+    freezer.tick(timedelta(minutes=20))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    _assert_charge_on_solar(hass, STATE_ON, "45")
+
+
+@pytest.mark.parametrize(
+    ("away", "reads"),
+    [
+        pytest.param(timedelta(minutes=19), 1, id="edge_of_range"),
+        pytest.param(timedelta(minutes=20), 2, id="came_home"),
+    ],
+)
+async def test_charge_on_solar_bluetooth_read_on_return_to_range(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    mock_bluetooth_vehicle: tuple[AsyncMock, MagicMock],
+    away: timedelta,
+    reads: int,
+) -> None:
+    """Test an awake car is read when it comes home, but not each time it flickers.
+
+    The one-queue plan: coming into Bluetooth range queues the reads. Reading more
+    often than a car needs to fall asleep would keep one parked at the edge awake.
+    """
+    bluetooth_vehicle, _ = mock_bluetooth_vehicle
+    with (
+        patch(
+            "custom_components.teslemetry.bluetooth.async_address_present",
+            return_value=True,
+        ),
+        patch(
+            "custom_components.teslemetry.bluetooth.async_register_callback"
+        ) as register_seen,
+        patch(
+            "custom_components.teslemetry.bluetooth.async_track_unavailable"
+        ) as register_gone,
+    ):
+        await _async_setup_stored_charge_on_solar(
+            hass, hass_storage, mock_ble_config_entry()
+        )
+    seen = register_seen.call_args.args[1]
+    gone = register_gone.call_args.args[1]
+    assert bluetooth_vehicle.get_charge_on_solar.call_count == 1
+
+    left = 1000.0
+    gone(MagicMock(time=left))
+    # Only the first advertisement after the absence is a return.
+    for seconds in (0, 1):
+        seen(
+            MagicMock(time=left + away.total_seconds() + seconds),
+            BluetoothChange.ADVERTISEMENT,
+        )
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert bluetooth_vehicle.get_charge_on_solar.call_count == reads
+
+
+async def test_unload_waits_for_bluetooth_read(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+    mock_bluetooth_vehicle: tuple[AsyncMock, MagicMock],
+) -> None:
+    """Test unloading lets a running read finish before closing the Bluetooth link.
+
+    A read still running after the disconnect would open the link again and leave it
+    open, which can keep the vehicle awake.
+    """
+    bluetooth_vehicle, _ = mock_bluetooth_vehicle
+    entry = mock_ble_config_entry()
+    await _async_setup_stored_charge_on_solar(hass, hass_storage, entry)
+    release_read = await _async_start_slow_read(
+        hass, freezer, bluetooth_vehicle, _charge_on_solar_reply(True, 45)
+    )
+
+    unload = hass.async_create_task(hass.config_entries.async_unload(entry.entry_id))
+    for _ in range(20):
+        await asyncio.sleep(0)
+    bluetooth_vehicle.disconnect.assert_not_called()
+
+    release_read.set()
+    assert await unload
+    bluetooth_vehicle.disconnect.assert_awaited_once()
 
 
 async def test_charge_on_solar_bluetooth_read_survives_restart(
