@@ -160,7 +160,8 @@ class BluetoothKeyRepairFlow(RepairsFlow):
         if not await router.is_healthy():
             return self._async_show_confirm_form("cannot_connect")
         try:
-            async with asyncio.timeout(BLE_HANDSHAKE_TIMEOUT):
+            # The turn is outside the timeout so a running read cannot use it up.
+            async with router.turn(), asyncio.timeout(BLE_HANDSHAKE_TIMEOUT):
                 # Call the Bluetooth backend directly so no other backend can answer for it.
                 # Vehicle security owns the key whitelist and answers while the vehicle sleeps.
                 await router.primary.handshakeVehicleSecurity()
@@ -184,7 +185,7 @@ class BluetoothKeyRepairFlow(RepairsFlow):
         # Only a rejected key reaches here. The reconfigure flow opens its own link
         # to the vehicle, so release this one first.
         try:
-            async with asyncio.timeout(BLE_DISCONNECT_TIMEOUT):
+            async with router.turn(), asyncio.timeout(BLE_DISCONNECT_TIMEOUT):
                 await router.primary.disconnect()
         except (BleakError, TeslaFleetError, TimeoutError) as err:
             LOGGER.warning("Error disconnecting Bluetooth before reconfigure: %s", err)

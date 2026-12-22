@@ -105,29 +105,26 @@ class TeslemetryVehicleData:
     # additionally None when the private key could not be loaded.
     ble_address: str | None
     ble_api: VehicleBluetooth | None
-    wakelock: asyncio.Lock = field(default_factory=asyncio.Lock)
     charge_limit_soc: int | None = None
     charge_on_solar_lower_limit: int = CHARGE_ON_SOLAR_LOWER_LIMIT_DEFAULT
     charge_on_solar_enabled: bool | None = None
     charge_on_solar_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    # Counts finished setting changes, so a Bluetooth read that overlaps one is
-    # discarded.
-    charge_on_solar_writes: int = 0
     charge_on_solar_coordinator: TeslemetryChargeOnSolarCoordinator | None = None
 
     @asynccontextmanager
     async def async_charge_on_solar_change(self) -> AsyncIterator[None]:
-        """Hold the charge-on-solar lock while changing a setting.
+        """Keep other setting changes and Bluetooth reads out of a change.
 
-        The change is counted when it ends, sent or not, so a Bluetooth read
-        that started before the end sees a new count, and one that ends while
-        the lock is held sees the lock.
+        The switch and lower limit each send both settings. Taking the router's
+        turn before either is looked up lets a running read finish first, so the
+        change sends what that read found instead of the settings it replaced.
         """
         async with self.charge_on_solar_lock:
-            try:
+            if isinstance(self.api, VehicleRouter):
+                async with self.api.turn():
+                    yield
+            else:
                 yield
-            finally:
-                self.charge_on_solar_writes += 1
 
     @property
     def polls_charge_limit(self) -> bool:
