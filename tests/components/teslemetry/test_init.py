@@ -80,6 +80,7 @@ from custom_components.teslemetry.const import (
 from custom_components.teslemetry.coordinator import (
     ENERGY_CONFIG_INTERVAL,
     ENERGY_LIVE_INTERVAL,
+    ENERGY_LIVE_LOCAL_FAILURE_THRESHOLD,
     ENERGY_LIVE_STREAM_TIMEOUT,
     METADATA_INTERVAL,
 )
@@ -2366,6 +2367,16 @@ async def test_local_gateway_rediscovered_on_home_assistant_network(
     assert subentry.data[CONF_HOST] == expected_host
 
 
+async def _fail_local_polls(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    count: int = ENERGY_LIVE_LOCAL_FAILURE_THRESHOLD,
+) -> None:
+    """Advance through ``count`` failed local live polls with exponential backoff."""
+    for poll in range(count):
+        await _tick_local_live(hass, freezer, 2**poll)
+
+
 @pytest.mark.parametrize(
     ("connect_error", "lookup_result"),
     [
@@ -2400,12 +2411,13 @@ async def test_local_gateway_rediscovered_on_home_assistant_network(
 )
 async def test_local_gateway_not_found_raises_repair(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     issue_registry: ir.IssueRegistry,
     mock_powerwall_connect: AsyncMock,
     connect_error: PowerwallError,
     lookup_result: list[str | None] | Exception,
 ) -> None:
-    """A gateway that cannot be rediscovered raises a repair and keeps cloud control."""
+    """A gateway that cannot be rediscovered raises a repair after failed polls."""
     entry = _entry_with_powerwall()
     entry.add_to_hass(hass)
     mock_powerwall_connect.side_effect = connect_error
@@ -2418,6 +2430,16 @@ async def test_local_gateway_not_found_raises_repair(
     router = entry.runtime_data.energysites[0].api
     assert isinstance(router, EnergySiteRouter)
     assert router.primary.powerwall.host == HOST
+    assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is None
+
+    # Failures below the threshold do not raise the repair yet.
+    await _fail_local_polls(hass, freezer, ENERGY_LIVE_LOCAL_FAILURE_THRESHOLD - 1)
+    assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is None
+
+    # Once the threshold is reached, the repair is raised.
+    await _tick_local_live(
+        hass, freezer, 2 ** (ENERGY_LIVE_LOCAL_FAILURE_THRESHOLD - 1)
+    )
     issue = issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID)
     assert issue is not None
     assert issue.is_fixable
@@ -2429,12 +2451,85 @@ async def test_local_gateway_not_found_raises_repair(
     }
 
 
+async def test_local_gateway_transient_miss_raises_no_repair(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    issue_registry: ir.IssueRegistry,
+    mock_powerwall_connect: AsyncMock,
+    mock_powerwall_live_status: AsyncMock,
+) -> None:
+    """A brief startup miss that recovers before the poll threshold raises no repair."""
+    mock_powerwall_live_status.side_effect = lambda: deepcopy(_LOCAL_LIVE_STATUS)
+    entry = _entry_with_powerwall()
+    entry.add_to_hass(hass)
+    mock_powerwall_connect.side_effect = PowerwallConnectionError("timed out")
+
+    await _setup_entry_with_powerwall(hass, entry, AsyncMock(return_value=HOST))
+    assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is None
+
+    # One poll fails, then the next succeeds before the threshold.
+    await _tick_local_live(hass, freezer, 1)
+    assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is None
+
+    mock_powerwall_connect.side_effect = None
+    await _tick_local_live(hass, freezer, 2)
+    assert mock_powerwall_live_status.await_count == 1
+    assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is None
+
+
+async def test_local_gateway_rediscovery_keeps_saved_home_address_on_unreachable_internal(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    issue_registry: ir.IssueRegistry,
+    mock_powerwall_connect: AsyncMock,
+) -> None:
+    """Rediscovery does not replace a saved home address with an unreachable internal one."""
+    home_host = "192.168.1.138"
+    entry = _entry_with_powerwall(subentry_data={CONF_HOST: home_host})
+    entry.add_to_hass(hass)
+    mock_powerwall_connect.side_effect = PowerwallConnectionError("unreachable")
+
+    with (
+        patch(
+            "custom_components.teslemetry._async_get_rsa_key_pem",
+            return_value=_TEST_RSA_KEY_PEM,
+        ),
+        patch(
+            "tesla_fleet_api.teslemetry.energysite.TeslemetryEnergySite.get_networking_status",
+            return_value={
+                "response": {
+                    "eth": {"ipv4_config": {"address": "192.168.90.2"}},
+                    "wifi": {},
+                }
+            },
+        ),
+        patch(
+            "homeassistant.components.network.async_get_adapters",
+            return_value=[_adapter("192.168.1.10")],
+        ),
+        patch("custom_components.teslemetry.PLATFORMS", []),
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    subentry = entry.get_subentries_of_type(SUBENTRY_TYPE_ENERGY_SITE)[0]
+    assert subentry.data[CONF_HOST] == home_host
+    router = entry.runtime_data.energysites[0].api
+    assert isinstance(router, EnergySiteRouter)
+    assert router.primary.powerwall.host == home_host
+    assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is None
+
+    await _fail_local_polls(hass, freezer)
+    assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is not None
+
+
 @pytest.mark.skipif(
     not CORE_LINKS_ISSUES_TO_SUBENTRIES,
     reason="core deletes subentry issues only from the release that links them",
 )
 async def test_gateway_repair_deleted_with_subentry(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     issue_registry: ir.IssueRegistry,
     mock_powerwall_connect: AsyncMock,
 ) -> None:
@@ -2443,6 +2538,7 @@ async def test_gateway_repair_deleted_with_subentry(
     entry.add_to_hass(hass)
     mock_powerwall_connect.side_effect = PowerwallConnectionError("unreachable")
     await _setup_entry_with_powerwall(hass, entry, AsyncMock(return_value=None))
+    await _fail_local_polls(hass, freezer)
     assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is not None
     subentry = entry.get_subentries_of_type(SUBENTRY_TYPE_ENERGY_SITE)[0]
 
@@ -2454,6 +2550,7 @@ async def test_gateway_repair_deleted_with_subentry(
 
 async def test_gateway_repair_not_linked_to_subentry_removed_during_setup(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     issue_registry: ir.IssueRegistry,
     mock_powerwall_connect: AsyncMock,
 ) -> None:
@@ -2470,6 +2567,7 @@ async def test_gateway_repair_not_linked_to_subentry_removed_during_setup(
         await _setup_entry_with_powerwall(
             hass, entry, AsyncMock(side_effect=_remove_subentry_and_find_nothing)
         )
+        await _fail_local_polls(hass, freezer)
 
     assert entry.state is ConfigEntryState.LOADED
     issue = issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID)
@@ -2481,6 +2579,7 @@ async def test_gateway_repair_not_linked_to_subentry_removed_during_setup(
 
 async def test_gateway_repairs_per_entry_for_shared_site(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     issue_registry: ir.IssueRegistry,
     mock_powerwall_connect: AsyncMock,
 ) -> None:
@@ -2489,6 +2588,7 @@ async def test_gateway_repairs_per_entry_for_shared_site(
     entry.add_to_hass(hass)
     mock_powerwall_connect.side_effect = PowerwallConnectionError("unreachable")
     await _setup_entry_with_powerwall(hass, entry, AsyncMock(return_value=None))
+    await _fail_local_polls(hass, freezer)
     ir.async_ignore_issue(hass, DOMAIN, GATEWAY_ISSUE_ID, True)
 
     other_entry = _entry_with_powerwall("01JTESLEMETRYOTHER00000000", "other-account")
@@ -2516,18 +2616,19 @@ async def test_gateway_repair_cleared_on_first_local_poll(
     mock_powerwall_live_status: AsyncMock,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A repair raised by a failed setup connect clears once a local poll succeeds."""
+    """A repair raised after failed local polls clears once a later local poll succeeds."""
     mock_powerwall_live_status.side_effect = lambda: deepcopy(_LOCAL_LIVE_STATUS)
     entry = _entry_with_powerwall()
     entry.add_to_hass(hass)
     mock_powerwall_connect.side_effect = PowerwallConnectionError("timed out")
 
     await _setup_entry_with_powerwall(hass, entry, AsyncMock(return_value=None))
+    await _fail_local_polls(hass, freezer)
 
     assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is not None
 
     mock_powerwall_connect.side_effect = None
-    await _tick_local_live(hass, freezer, 1)
+    await _tick_local_live(hass, freezer, 2**ENERGY_LIVE_LOCAL_FAILURE_THRESHOLD)
 
     assert mock_powerwall_live_status.await_count == 1
     assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is None
@@ -2587,6 +2688,7 @@ async def test_local_gateway_rate_limited_skips_lookup(
 
 async def test_local_gateway_repair_cleared_after_local_success(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     issue_registry: ir.IssueRegistry,
     mock_powerwall_connect: AsyncMock,
 ) -> None:
@@ -2597,6 +2699,7 @@ async def test_local_gateway_repair_cleared_after_local_success(
     gateway_lookup = AsyncMock(return_value=None)
 
     await _setup_entry_with_powerwall(hass, entry, gateway_lookup)
+    await _fail_local_polls(hass, freezer)
     assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is not None
 
     await hass.config_entries.async_unload(entry.entry_id)
@@ -2609,6 +2712,7 @@ async def test_local_gateway_repair_cleared_after_local_success(
 
 async def test_local_gateway_repair_cleared_when_rate_limited(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     issue_registry: ir.IssueRegistry,
     mock_powerwall_connect: AsyncMock,
 ) -> None:
@@ -2619,6 +2723,7 @@ async def test_local_gateway_repair_cleared_when_rate_limited(
     gateway_lookup = AsyncMock(return_value=None)
 
     await _setup_entry_with_powerwall(hass, entry, gateway_lookup)
+    await _fail_local_polls(hass, freezer)
     assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is not None
 
     await hass.config_entries.async_unload(entry.entry_id)
@@ -2631,6 +2736,7 @@ async def test_local_gateway_repair_cleared_when_rate_limited(
 
 async def test_local_gateway_repair_cleared_at_confirmed_address(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     issue_registry: ir.IssueRegistry,
     mock_powerwall_connect: AsyncMock,
 ) -> None:
@@ -2641,6 +2747,7 @@ async def test_local_gateway_repair_cleared_at_confirmed_address(
     gateway_lookup = AsyncMock(return_value=None)
 
     await _setup_entry_with_powerwall(hass, entry, gateway_lookup)
+    await _fail_local_polls(hass, freezer)
     assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is not None
 
     await hass.config_entries.async_unload(entry.entry_id)

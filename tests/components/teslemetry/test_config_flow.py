@@ -60,7 +60,11 @@ from tesla_fleet_api.tesla.powerwall import (
     PowerwallConnectionError,
     PowerwallFaultError,
 )
-from tesla_fleet_api.teslemetry.energysite import AuthorizedClient, AuthorizedClients
+from tesla_fleet_api.teslemetry.energysite import (
+    AuthorizedClient,
+    AuthorizedClients,
+    TeslemetryEnergySite,
+)
 
 from custom_components.teslemetry.const import (
     AUTHORIZE_URL,
@@ -84,6 +88,7 @@ from homeassistant.components.bluetooth import (
     async_register_scanner,
 )
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, SERVICE_PRESS
+from homeassistant.components.network import Adapter
 from homeassistant.config_entries import (
     SOURCE_DHCP,
     SOURCE_IGNORE,
@@ -2570,6 +2575,9 @@ def _entry_with_powerwall() -> MockConfigEntry:
     )
 
 
+_REAL_FIND_GATEWAY_ADDRESS = TeslemetryEnergySite.find_gateway_address
+
+
 @pytest.fixture(autouse=True)
 def mock_gateway_discovery() -> Generator[AsyncMock]:
     """Default gateway-address discovery to no result."""
@@ -4344,3 +4352,52 @@ async def test_dhcp_confirm_pairing_error(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "local_control_successful"
     assert entry.get_subentries_of_type(SUBENTRY_TYPE_ENERGY_SITE)
+
+
+async def test_dhcp_discovery_passes_local_networks_for_internal_network(
+    hass: HomeAssistant,
+) -> None:
+    """DHCP discovery passes HA's local networks so 192.168.90.0/24 installs match."""
+    await _setup_account_no_subentry(hass)
+    adapter = Adapter(
+        name="eth0",
+        index=0,
+        enabled=True,
+        auto=True,
+        default=True,
+        ipv4=[{"address": "192.168.90.10", "network_prefix": 24}],
+        ipv6=[],
+    )
+    networking_status = {
+        "response": {
+            "eth": {"ipv4_config": {"address": "192.168.90.2"}},
+            "wifi": {"ipv4_config": {"address": "192.168.1.50"}},
+        }
+    }
+    with (
+        patch.object(
+            TeslemetryEnergySite,
+            "find_gateway_address",
+            _REAL_FIND_GATEWAY_ADDRESS,
+        ),
+        patch(
+            "tesla_fleet_api.teslemetry.energysite.TeslemetryEnergySite.get_networking_status",
+            return_value=networking_status,
+        ),
+        patch(
+            "homeassistant.components.network.async_get_adapters",
+            return_value=[adapter],
+        ),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": SOURCE_DHCP},
+            data=DhcpServiceInfo(
+                ip="192.168.90.2",
+                hostname=DHCP_DISCOVERY.hostname,
+                macaddress=DHCP_DISCOVERY.macaddress,
+            ),
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "dhcp_confirm"
