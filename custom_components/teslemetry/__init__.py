@@ -1262,6 +1262,55 @@ def _async_setup_option_reload(
     entry.async_on_unload(entry.add_update_listener(_handle_update))
 
 
+def _setup_local_energy_coordinators(
+    hass: HomeAssistant,
+    entry: TeslemetryConfigEntry,
+    subentry_id: str,
+    energy_site_api: EnergySiteRouter,
+    site_id: int,
+    gateway_din: str | None,
+    info_coordinator: TeslemetryEnergySiteInfoCoordinator,
+    live_coordinator: TeslemetryEnergySiteLiveCoordinator | None,
+    on_gateway_not_found: Callable[[], None] | None,
+) -> tuple[
+    TeslemetryLocalStatusCoordinator,
+    TeslemetryLocalComponentsCoordinator,
+    TeslemetryLocalConfigCoordinator,
+]:
+    """Enable local polling and create the local-only coordinators for a paired site."""
+    local = energy_site_api.primary
+    # Local reads must not publish another site's data either.
+    verify_gateway = partial(
+        _async_verify_local_gateway,
+        hass,
+        entry,
+        subentry_id,
+        local.powerwall,
+        site_id,
+        gateway_din,
+    )
+    info_coordinator.enable_local_polling(local, verify_gateway)
+    if live_coordinator is not None:
+        live_coordinator.enable_local_polling(
+            local,
+            verify_gateway,
+            on_gateway_not_found=on_gateway_not_found,
+        )
+    elif on_gateway_not_found is not None:
+        on_gateway_not_found()
+    return (
+        TeslemetryLocalStatusCoordinator(
+            hass, entry, local.powerwall, site_id, verify_gateway
+        ),
+        TeslemetryLocalComponentsCoordinator(
+            hass, entry, local.powerwall, site_id, verify_gateway
+        ),
+        TeslemetryLocalConfigCoordinator(
+            hass, entry, local.powerwall, site_id, verify_gateway
+        ),
+    )
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -> bool:
     """Set up Teslemetry config."""
 
@@ -1546,34 +1595,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -
             local_components_coordinator = None
             local_config_coordinator = None
             if isinstance(energy_site_api, EnergySiteRouter):
-                local = energy_site_api.primary
-                # Local reads must not publish another site's data either.
-                verify_gateway = partial(
-                    _async_verify_local_gateway,
+                (
+                    local_status_coordinator,
+                    local_components_coordinator,
+                    local_config_coordinator,
+                ) = _setup_local_energy_coordinators(
                     hass,
                     entry,
                     cast(str, subentry_id),
-                    local.powerwall,
+                    energy_site_api,
                     site_id,
                     product.get("gateway_id"),
-                )
-                info_coordinator.enable_local_polling(local, verify_gateway)
-                if live_coordinator is not None:
-                    live_coordinator.enable_local_polling(
-                        local,
-                        verify_gateway,
-                        on_gateway_not_found=on_gateway_not_found,
-                    )
-                elif on_gateway_not_found is not None:
-                    on_gateway_not_found()
-                local_status_coordinator = TeslemetryLocalStatusCoordinator(
-                    hass, entry, local.powerwall, site_id, verify_gateway
-                )
-                local_components_coordinator = TeslemetryLocalComponentsCoordinator(
-                    hass, entry, local.powerwall, site_id, verify_gateway
-                )
-                local_config_coordinator = TeslemetryLocalConfigCoordinator(
-                    hass, entry, local.powerwall, site_id, verify_gateway
+                    info_coordinator,
+                    live_coordinator,
+                    on_gateway_not_found,
                 )
 
             energysites.append(
