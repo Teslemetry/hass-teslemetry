@@ -1,6 +1,7 @@
 """Test the Teslemetry sensor platform."""
 
 from copy import deepcopy
+from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -12,6 +13,14 @@ from pytest_homeassistant.common import (
     mock_restore_cache_with_extra_data,
 )
 from syrupy.assertion import SnapshotAssertion
+from tesla_fleet_api.const import Scope
+from tesla_fleet_api.exceptions import (
+    Forbidden,
+    InvalidResponse,
+    InvalidToken,
+    TeslaFleetError,
+)
+from tesla_fleet_api.tesla.charging import ChargingFee, ChargingInvoice, ChargingSession
 from tesla_fleet_api.tesla.powerwall import PowerwallConnectionError
 from teslemetry_stream import Signal
 from teslemetry_stream.const import EnergyHistoryTotals
@@ -22,6 +31,8 @@ from custom_components.teslemetry.const import (
     STREAM_DISCONNECT_GRACE,
 )
 from custom_components.teslemetry.coordinator import (
+    CHARGING_HISTORY_INTERVAL,
+    ISSUE_MISSING_SCOPES,
     LOCAL_COMPONENTS_INTERVAL,
     LOCAL_CONFIG_INTERVAL,
     LOCAL_STATUS_INTERVAL,
@@ -40,7 +51,12 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import HomeAssistant, State
-from homeassistant.helpers import device_registry as dr, entity_registry as er, frame
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    frame,
+    issue_registry as ir,
+)
 from homeassistant.setup import async_setup_component
 
 from . import (
@@ -2653,4 +2669,410 @@ async def test_local_powerwall_3_sensors_skip_expansion_slot(
     )
     assert not entity_registry.async_get_entity_id(
         Platform.SENSOR, DOMAIN, f"{SITE_ID}-TG10000000002C-battery_power"
+    )
+
+
+def _charging_session(
+    *,
+    session_id: str = "1001",
+    vin: str = VEHICLE_VIN,
+    site: str = "Brisbane Supercharger",
+    stop: datetime | None = datetime(2026, 8, 1, 10, 30, tzinfo=UTC),
+    fees: tuple[ChargingFee, ...] | None = None,
+    kwh: float | None = 42.5,
+    cost: float | None = 19.55,
+    currency: str = "AUD",
+) -> ChargingSession:
+    """Build a ChargingSession for Supercharger history tests."""
+    if fees is None:
+        fees = (
+            ChargingFee(
+                session_fee_id="fee-1",
+                fee_type="CHARGING",
+                currency_code=currency,
+                pricing_type="STANDARD",
+                uom="kwh",
+                rate_base=0.46,
+                usage_base=kwh,
+                total_base=cost,
+                total_due=cost,
+                net_due=17.77 if cost is not None else None,
+                is_paid=True,
+                status="PAID",
+                raw={},
+            ),
+        )
+    return ChargingSession(
+        session_id=session_id,
+        vin=vin,
+        site_location_name=site,
+        charge_start_date_time=datetime(2026, 8, 1, 10, 0, tzinfo=UTC),
+        charge_stop_date_time=stop,
+        unlatch_date_time=stop,
+        country_code="AU",
+        billing_type="SUPERCHARGING",
+        vehicle_make_type="TESLA",
+        fees=fees,
+        invoices=(
+            ChargingInvoice(
+                file_name="invoice-1001.pdf",
+                content_id="inv-1001",
+                invoice_type="FINAL",
+                raw={},
+            ),
+        ),
+        raw={},
+    )
+
+
+async def test_supercharger_first_read_with_history_never_writes_zero(
+    hass: HomeAssistant,
+    mock_charging_history: AsyncMock,
+) -> None:
+    """First good read with history writes the lifetime totals directly, never 0 first."""
+    sessions = [
+        _charging_session(
+            session_id="2002",
+            site="Gold Coast Supercharger",
+            stop=datetime(2026, 8, 2, 12, 0, tzinfo=UTC),
+            kwh=30.0,
+            cost=15.0,
+            currency="AUD",
+        ),
+        _charging_session(
+            session_id="2001",
+            site="Brisbane Supercharger",
+            stop=datetime(2026, 8, 1, 10, 30, tzinfo=UTC),
+            kwh=42.5,
+            cost=19.55,
+            currency="AUD",
+        ),
+    ]
+    mock_charging_history.return_value = sessions
+    events = async_capture_events(hass, EVENT_STATE_CHANGED)
+
+    await setup_platform(hass, [Platform.SENSOR])
+
+    assert hass.states.get("sensor.test_supercharger_energy").state == "72.5"
+    cost_state = hass.states.get("sensor.test_supercharger_cost_aud")
+    assert cost_state is not None
+    assert cost_state.state == "34.55"
+    assert cost_state.attributes["unit_of_measurement"] == "AUD"
+    assert (
+        hass.states.get("sensor.test_last_supercharger_session").state
+        == "2026-08-02T12:00:00+00:00"
+    )
+    assert hass.states.get("sensor.test_last_supercharger_energy").state == "30.0"
+    last_cost = hass.states.get("sensor.test_last_supercharger_cost")
+    assert last_cost is not None
+    assert last_cost.state == "15.0"
+    assert last_cost.attributes["unit_of_measurement"] == "AUD"
+    assert (
+        hass.states.get("sensor.test_last_supercharger_location").state
+        == "Gold Coast Supercharger"
+    )
+
+    # Neither total sensor wrote 0 before the existing history on the first read.
+    for entity_id in (
+        "sensor.test_supercharger_energy",
+        "sensor.test_supercharger_cost_aud",
+    ):
+        states = [
+            e.data["new_state"].state
+            for e in events
+            if e.data["entity_id"] == entity_id and e.data["new_state"] is not None
+        ]
+        assert "0.0" not in states
+        assert "0" not in states
+
+
+async def test_supercharger_first_session_on_later_read_seeds_zero(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_charging_history: AsyncMock,
+) -> None:
+    """A car with no sessions gets energy=0; a later first session seeds cost at 0 then its value."""
+    mock_charging_history.return_value = []
+    await setup_platform(hass, [Platform.SENSOR])
+
+    assert hass.states.get("sensor.test_supercharger_energy").state == "0.0"
+    assert hass.states.get("sensor.test_supercharger_cost_aud") is None
+    assert hass.states.get("sensor.test_last_supercharger_session") is None
+
+    events = async_capture_events(hass, EVENT_STATE_CHANGED)
+    mock_charging_history.return_value = [_charging_session(kwh=42.5, cost=19.55)]
+    freezer.tick(CHARGING_HISTORY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.test_supercharger_energy").state == "42.5"
+    assert hass.states.get("sensor.test_supercharger_cost_aud").state == "19.55"
+    assert (
+        hass.states.get("sensor.test_last_supercharger_location").state
+        == "Brisbane Supercharger"
+    )
+
+    cost_states = [
+        e.data["new_state"].state
+        for e in events
+        if e.data["entity_id"] == "sensor.test_supercharger_cost_aud"
+        and e.data["new_state"] is not None
+    ]
+    assert cost_states == ["0.0", "19.55"]
+
+
+async def test_supercharger_two_currencies_and_edge_cases(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_charging_history: AsyncMock,
+) -> None:
+    """Currencies stay separate; mixed-currency, free, unpaid, and per-minute sessions behave as specified."""
+    mixed_fees = (
+        ChargingFee(
+            session_fee_id="f-aud",
+            fee_type="CHARGING",
+            currency_code="AUD",
+            pricing_type="STANDARD",
+            uom="kwh",
+            rate_base=0.5,
+            usage_base=20.0,
+            total_base=10.0,
+            total_due=10.0,
+            net_due=9.09,
+            is_paid=True,
+            status="PAID",
+            raw={},
+        ),
+        ChargingFee(
+            session_fee_id="f-eur",
+            fee_type="PARKING",
+            currency_code="EUR",
+            pricing_type="STANDARD",
+            uom="min",
+            rate_base=1.0,
+            usage_base=5.0,
+            total_base=5.0,
+            total_due=5.0,
+            net_due=5.0,
+            is_paid=True,
+            status="PAID",
+            raw={},
+        ),
+    )
+    mock_charging_history.return_value = [
+        _charging_session(session_id="3002", fees=mixed_fees),
+        _charging_session(session_id="3001", kwh=10.0, cost=4.5, currency="AUD"),
+    ]
+    await setup_platform(hass, [Platform.SENSOR])
+
+    assert hass.states.get("sensor.test_supercharger_energy").state == "30.0"
+    assert hass.states.get("sensor.test_supercharger_cost_aud").state == "14.5"
+    assert hass.states.get("sensor.test_supercharger_cost_eur").state == "5.0"
+    # Two currencies on the newest session leaves last cost unknown.
+    assert hass.states.get("sensor.test_last_supercharger_cost").state == STATE_UNKNOWN
+
+    # Free session (totalDue=0) reports 0.0, billed by minute reports unknown energy.
+    minute_free = (
+        ChargingFee(
+            session_fee_id="f-min",
+            fee_type="CHARGING",
+            currency_code="AUD",
+            pricing_type="STANDARD",
+            uom="min",
+            rate_base=0.0,
+            usage_base=15.0,
+            total_base=0.0,
+            total_due=0.0,
+            net_due=0.0,
+            is_paid=True,
+            status="NO_CHARGE",
+            raw={},
+        ),
+    )
+    mock_charging_history.return_value = [
+        _charging_session(session_id="3003", fees=minute_free),
+        *mock_charging_history.return_value,
+    ]
+    freezer.tick(CHARGING_HISTORY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.test_supercharger_energy").state == "30.0"
+    assert (
+        hass.states.get("sensor.test_last_supercharger_energy").state == STATE_UNKNOWN
+    )
+    last_cost = hass.states.get("sensor.test_last_supercharger_cost")
+    assert last_cost.state == "0.0"
+    assert last_cost.attributes["unit_of_measurement"] == "AUD"
+
+    # Session with no fees yet reports unknown last cost.
+    mock_charging_history.return_value = [
+        _charging_session(session_id="3004", fees=()),
+        *mock_charging_history.return_value,
+    ]
+    freezer.tick(CHARGING_HISTORY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.test_last_supercharger_cost").state == STATE_UNKNOWN
+
+
+async def test_supercharger_corrected_invoice_lowers_total(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_charging_history: AsyncMock,
+) -> None:
+    """Replacing history on refresh lets a corrected invoice lower the total cost."""
+    mock_charging_history.return_value = [
+        _charging_session(session_id="4001", kwh=40.0, cost=20.0, currency="AUD")
+    ]
+    await setup_platform(hass, [Platform.SENSOR])
+    assert hass.states.get("sensor.test_supercharger_cost_aud").state == "20.0"
+
+    mock_charging_history.return_value = [
+        _charging_session(session_id="4001", kwh=40.0, cost=15.0, currency="AUD")
+    ]
+    freezer.tick(CHARGING_HISTORY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.test_supercharger_cost_aud").state == "15.0"
+
+
+async def test_supercharger_restart_keeps_sensors_and_scope_removal_deletes_them(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_charging_history: AsyncMock,
+    mock_metadata: AsyncMock,
+) -> None:
+    """Restart keeps registered Supercharger sensors as unavailable until data arrives; revoking scope removes them."""
+    session = _charging_session(session_id="5001", kwh=42.5, cost=19.55, currency="AUD")
+    mock_charging_history.return_value = [session]
+    entry = await setup_platform(hass, [Platform.SENSOR])
+
+    expected_uids = {
+        f"{VEHICLE_VIN}-supercharger_energy",
+        f"{VEHICLE_VIN}-supercharger_cost_aud",
+        f"{VEHICLE_VIN}-last_supercharger_session",
+        f"{VEHICLE_VIN}-last_supercharger_energy",
+        f"{VEHICLE_VIN}-last_supercharger_cost",
+        f"{VEHICLE_VIN}-last_supercharger_location",
+    }
+    for uid in expected_uids:
+        assert entity_registry.async_get_entity_id(Platform.SENSOR, DOMAIN, uid)
+
+    # Reload with a failing first read so the background refresh leaves data as None.
+    mock_charging_history.side_effect = TeslaFleetError("temporary")
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    # Sensors survive restart and stay unavailable until data arrives.
+    for uid in expected_uids:
+        entity_id = entity_registry.async_get_entity_id(Platform.SENSOR, DOMAIN, uid)
+        assert entity_id is not None
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+    # Revoking vehicle_charging_cmds removes the Supercharger sensors on reload.
+    metadata_no_charging = deepcopy(METADATA)
+    metadata_no_charging["scopes"] = [
+        s for s in METADATA["scopes"] if s != Scope.VEHICLE_CHARGING_CMDS
+    ]
+    mock_metadata.return_value = metadata_no_charging
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    for uid in expected_uids:
+        assert entity_registry.async_get_entity_id(Platform.SENSOR, DOMAIN, uid) is None
+
+
+async def test_supercharger_failed_read_keeps_data_and_error_handling(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    issue_registry: ir.IssueRegistry,
+    mock_charging_history: AsyncMock,
+) -> None:
+    """Failed refresh keeps last data, 403 creates no missing_scopes repair, and InvalidToken starts reauth."""
+    mock_charging_history.return_value = [
+        _charging_session(session_id="6001", kwh=42.5, cost=19.55, currency="AUD")
+    ]
+    entry = await setup_platform(hass, [Platform.SENSOR])
+    assert hass.states.get("sensor.test_supercharger_energy").state == "42.5"
+
+    # 403 keeps previous data and does not raise the shared missing_scopes repair.
+    mock_charging_history.side_effect = Forbidden("missing scope")
+    freezer.tick(CHARGING_HISTORY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert entry.runtime_data.charging_history_coordinator.last_update_success is False
+    assert hass.states.get("sensor.test_supercharger_energy").state == "42.5"
+    assert hass.states.get("sensor.test_supercharger_cost_aud").state == "19.55"
+    assert (
+        issue_registry.async_get_issue(
+            DOMAIN, f"{ISSUE_MISSING_SCOPES}_{entry.entry_id}"
+        )
+        is None
+    )
+
+    # InvalidResponse fails cleanly without scheduling a 10s retry.
+    mock_charging_history.side_effect = InvalidResponse("bad shape")
+    mock_charging_history.reset_mock()
+    freezer.tick(CHARGING_HISTORY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert mock_charging_history.call_count == 1
+    assert hass.states.get("sensor.test_supercharger_energy").state == "42.5"
+
+    # InvalidToken triggers reauth (after one token refresh retry).
+    mock_charging_history.side_effect = InvalidToken("expired")
+    freezer.tick(CHARGING_HISTORY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert any(entry.async_get_active_flows(hass, {"reauth"}))
+
+
+async def test_supercharger_no_scope_creates_no_sensors(
+    hass: HomeAssistant,
+    mock_metadata: AsyncMock,
+    mock_charging_history: AsyncMock,
+) -> None:
+    """Without vehicle_charging_cmds, no coordinator or Supercharger sensors are created."""
+    metadata = deepcopy(METADATA)
+    metadata["scopes"] = [
+        s for s in METADATA["scopes"] if s != Scope.VEHICLE_CHARGING_CMDS
+    ]
+    mock_metadata.return_value = metadata
+    mock_charging_history.return_value = [_charging_session()]
+
+    entry = await setup_platform(hass, [Platform.SENSOR])
+
+    assert entry.runtime_data.charging_history_coordinator is None
+    mock_charging_history.assert_not_called()
+    assert hass.states.get("sensor.test_supercharger_energy") is None
+
+
+async def test_supercharger_sold_car_ignored(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    mock_charging_history: AsyncMock,
+) -> None:
+    """Sessions for a sold vehicle not in runtime_data.vehicles create no device or sensors."""
+    sold_vin = "5YJ3E1EA1JF000001"
+    mock_charging_history.return_value = [
+        _charging_session(session_id="7001", vin=sold_vin, kwh=99.0, cost=50.0),
+        _charging_session(session_id="7002", vin=VEHICLE_VIN, kwh=10.0, cost=5.0),
+    ]
+
+    entry = await setup_platform(hass, [Platform.SENSOR])
+
+    assert hass.states.get("sensor.test_supercharger_energy").state == "10.0"
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, sold_vin), entry.entry_id
+        )
+        is None
+    )
+    assert not any(
+        e.unique_id.startswith(f"{sold_vin}-")
+        for e in er.async_entries_for_config_entry(entity_registry, entry.entry_id)
     )

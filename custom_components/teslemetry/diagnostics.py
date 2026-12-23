@@ -11,7 +11,12 @@ from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import async_get_platforms
 
 from .const import DOMAIN
-from .entity import TeslemetryVehicleCommandEntity, TeslemetryVehicleStreamEntity
+from .entity import (
+    TeslemetryChargingHistoryEntity,
+    TeslemetryVehicleCommandEntity,
+    TeslemetryVehicleStreamEntity,
+)
+from .helpers import serialize_charging_session
 from .models import TeslemetryConfigEntry, TeslemetryEnergyData, TeslemetryVehicleData
 
 VEHICLE_REDACT = [
@@ -87,6 +92,16 @@ SIGNAL_REDACT = "packageSerialNumber"
 SOURCE_STREAMING = "streaming"
 SOURCE_COMMAND = "command"
 SOURCE_ENABLED = "enabled"
+SOURCE_CHARGING_HISTORY = "charging_history"
+
+CHARGING_HISTORY_REDACT = [
+    "vin",
+    "site_location_name",
+    "session_id",
+    "session_fee_id",
+    "content_id",
+    "file_name",
+]
 
 
 @callback
@@ -106,6 +121,8 @@ def _async_vehicle_entity_sources(
             sources[entry.entity_id] = SOURCE_STREAMING
         elif isinstance(entity, TeslemetryVehicleCommandEntity):
             sources[entry.entity_id] = SOURCE_COMMAND
+        elif isinstance(entity, TeslemetryChargingHistoryEntity):
+            sources[entry.entity_id] = SOURCE_CHARGING_HISTORY
         else:
             sources[entry.entity_id] = SOURCE_ENABLED
     return dict(sorted(sources.items()))
@@ -160,10 +177,23 @@ async def async_get_config_entry_diagnostics(
         and platform.config_entry.entry_id == entry.entry_id
         for entity in platform.entities.values()
     }
+    charging_history_coordinator = entry.runtime_data.charging_history_coordinator
     vehicles = []
     for x in entry.runtime_data.vehicles:
         # A paired vehicle stays on the cloud API when its Bluetooth key fails to load.
         router = x.api if isinstance(x.api, VehicleRouter) else None
+        charging_history = (
+            async_redact_data(
+                [
+                    serialize_charging_session(session)
+                    for session in charging_history_coordinator.data.get(x.vin, [])
+                ],
+                CHARGING_HISTORY_REDACT,
+            )
+            if charging_history_coordinator is not None
+            and charging_history_coordinator.data is not None
+            else None
+        )
         vehicles.append(
             {
                 "data": async_redact_data(x.coordinator.data, VEHICLE_REDACT),
@@ -180,6 +210,7 @@ async def async_get_config_entry_diagnostics(
                     },
                     VEHICLE_REDACT,
                 ),
+                "charging_history": charging_history,
             }
         )
     energysites = [

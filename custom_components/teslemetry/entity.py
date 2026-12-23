@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, override
 from tesla_fleet_api.const import Scope
 from tesla_fleet_api.router import VehicleRouter
 from tesla_fleet_api.tesla import EnergySiteRouter
+from tesla_fleet_api.tesla.charging import ChargingSession
 from tesla_fleet_api.tesla.powerwall import BatteryUnit
 from tesla_fleet_api.teslemetry import EnergySite, Vehicle
 
@@ -19,6 +20,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import CHARGE_LIMIT_SOC_KEY, DOMAIN
 from .coordinator import (
+    TeslemetryChargingHistoryCoordinator,
     TeslemetryEnergyHistoryCoordinator,
     TeslemetryEnergySiteInfoCoordinator,
     TeslemetryEnergySiteLiveCoordinator,
@@ -445,6 +447,39 @@ class TeslemetryVehicleCommandEntity(TeslemetryVehicleEntity):
     They hold no state of their own, so they subscribe to neither the vehicle
     coordinator nor a telemetry stream field.
     """
+
+
+class TeslemetryChargingHistoryEntity(
+    TeslemetryRootEntity, CoordinatorEntity[TeslemetryChargingHistoryCoordinator]
+):
+    """Parent class for Teslemetry vehicle Supercharger history entities."""
+
+    def __init__(
+        self,
+        data: TeslemetryVehicleData,
+        coordinator: TeslemetryChargingHistoryCoordinator,
+        unique_suffix: str,
+    ) -> None:
+        """Initialize a Supercharger history entity."""
+        super().__init__(coordinator)
+        self.vehicle = data
+        self.vin = data.vin
+        self.config_entry = coordinator.config_entry
+        self._attr_unique_id = f"{data.vin}-{unique_suffix}"
+        self._attr_device_info = data.device
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Stay unavailable until the first read succeeds, then keep last data."""
+        return self.coordinator.data is not None
+
+    @property
+    def _sessions(self) -> list[ChargingSession]:
+        """Return this vehicle's sessions, newest first."""
+        if self.coordinator.data is None:
+            return []
+        return self.coordinator.data.get(self.vin, [])
 
 
 class TeslemetryVehicleStreamEntity(TeslemetryVehicleEntity):

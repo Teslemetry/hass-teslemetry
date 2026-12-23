@@ -4143,6 +4143,10 @@ async def test_dhcp_discovery_adds_energy_site(
     result = await _start_dhcp_flow(hass)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "dhcp_confirm"
+    # DHCP discovery passes Home Assistant's local networks so 192.168.90.x is
+    # only offered to callers on that network.
+    assert len(mock_gateway_discovery.call_args.args) == 1
+    assert isinstance(mock_gateway_discovery.call_args.args[0], list)
 
     with (
         patch(

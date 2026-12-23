@@ -2,17 +2,25 @@
 
 from collections.abc import Awaitable
 from enum import StrEnum
+from functools import partial
 import logging
 from typing import Any
 
 import probatio
+from tesla_fleet_api.const import Scope
 from tesla_fleet_api.exceptions import InvalidResource
 from tesla_fleet_api.tesla import EnergySiteRouter
 from tesla_fleet_api.tesla.powerwall.dispatch import DispatchRoute
 from tesla_fleet_api.teslemetry import EnergySite
 
 from homeassistant.const import CONF_DEVICE_ID, CONF_LATITUDE, CONF_LONGITUDE
-from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.core import (
+    HomeAssistant,
+    ServiceCall,
+    ServiceResponse,
+    SupportsResponse,
+    callback,
+)
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import (
     config_validation as cv,
@@ -23,11 +31,13 @@ from homeassistant.helpers import (
 
 from .const import DOMAIN, ISSUE_ENERGY_SITE_NOT_PAIRED
 from .helpers import (
+    async_call_with_token_refresh,
     cloud_energy_site,
     energy_site_not_paired_issue_id,
     handle_command,
     handle_energy_site_command,
     handle_vehicle_command,
+    serialize_charging_session,
 )
 from .models import TeslemetryConfigEntry, TeslemetryEnergyData, TeslemetryVehicleData
 
@@ -47,6 +57,7 @@ class TeslemetryService(StrEnum):
     REMOVE_PRECONDITION_SCHEDULE = "remove_precondition_schedule"
     DISPATCH_BATTERY_POWER = "dispatch_battery_power"
     RESUME_BATTERY_OPERATION = "resume_battery_operation"
+    GET_CHARGING_HISTORY = "get_charging_history"
 
 
 class TeslemetryServiceArgument(StrEnum):
@@ -238,6 +249,38 @@ async def async_resume_battery_operation(call: ServiceCall) -> None:
     await async_send_battery_command(
         call.hass, config, site, battery_command_api(site).resume_battery_operation()
     )
+
+
+async def async_get_charging_history(call: ServiceCall) -> ServiceResponse:
+    """Return Supercharger charging sessions for a vehicle."""
+    device, config = async_get_device_and_config_for_service_call(call.hass, call)
+    vehicle = async_get_vehicle_for_entry(call.hass, device, config)
+
+    if (
+        Scope.VEHICLE_CHARGING_CMDS not in config.runtime_data.scopes
+        or (coordinator := config.runtime_data.charging_history_coordinator) is None
+    ):
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="missing_scope",
+            translation_placeholders={"scope": Scope.VEHICLE_CHARGING_CMDS},
+        )
+
+    sessions = await handle_command(
+        call.hass,
+        config,
+        async_call_with_token_refresh(
+            call.hass,
+            config,
+            partial(
+                coordinator.teslemetry.charging.sessions_history,
+                vin=vehicle.vin,
+                start=call.data.get(TeslemetryServiceArgument.START_TIME),
+                end=call.data.get(TeslemetryServiceArgument.END_TIME),
+            ),
+        ),
+    )
+    return {"sessions": [serialize_charging_session(session) for session in sessions]}
 
 
 @callback
@@ -736,4 +779,18 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 probatio.Required(CONF_DEVICE_ID): cv.string,
             }
         ),
+    )
+
+    hass.services.async_register(
+        DOMAIN,
+        TeslemetryService.GET_CHARGING_HISTORY,
+        async_get_charging_history,
+        schema=probatio.Schema(
+            {
+                probatio.Required(CONF_DEVICE_ID): cv.string,
+                probatio.Optional(TeslemetryServiceArgument.START_TIME): cv.datetime,
+                probatio.Optional(TeslemetryServiceArgument.END_TIME): cv.datetime,
+            }
+        ),
+        supports_response=SupportsResponse.ONLY,
     )

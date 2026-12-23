@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Mapping
+from ipaddress import IPv4Network
 import logging
 from pathlib import Path
 from types import MappingProxyType
@@ -1026,6 +1027,7 @@ class OAuth2FlowHandler(
         await self.async_set_unique_id(format_mac(discovery_info.macaddress))
         self._abort_if_unique_id_configured()
 
+        networks: list[IPv4Network] | None = None
         for entry in self.hass.config_entries.async_loaded_entries(DOMAIN):
             added_sites = {
                 subentry.unique_id: subentry
@@ -1041,10 +1043,12 @@ class OAuth2FlowHandler(
                     and subentry.data[CONF_HOST] == discovery_info.ip
                 ):
                     return self.async_abort(reason="already_configured")
+                if networks is None:
+                    networks = await async_get_local_networks(self.hass)
                 try:
                     host = await cloud_energy_site(
                         energy_data.api
-                    ).find_gateway_address()
+                    ).find_gateway_address(networks)
                 except (ClientError, TeslaFleetError) as err:
                     LOGGER.debug(
                         "Gateway address lookup for site %s failed: %s",

@@ -333,6 +333,8 @@
           'in_range': None,
           'paired': False,
         }),
+        'charging_history': list([
+        ]),
         'data': dict({
           'access_type': 'OWNER',
           'api_version': 71,
@@ -679,6 +681,7 @@
           'sensor.test_ideal_battery_range': 'enabled',
           'sensor.test_inside_temperature': 'enabled',
           'sensor.test_outside_temperature': 'enabled',
+          'sensor.test_supercharger_energy': 'charging_history',
           'sensor.test_time_to_arrival': 'enabled',
           'sensor.test_time_to_full_charge': 'enabled',
           'switch.test_auto_seat_climate_left': 'enabled',

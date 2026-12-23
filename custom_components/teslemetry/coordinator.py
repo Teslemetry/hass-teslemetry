@@ -9,6 +9,7 @@ from functools import partial
 import logging
 from typing import TYPE_CHECKING, Any, override
 
+from aiohttp import ClientError
 from tesla_fleet_api.const import VehicleDataEndpoint
 from tesla_fleet_api.exceptions import (
     Forbidden,
@@ -28,6 +29,7 @@ from tesla_fleet_api.router import (
     merge_live_status,
     merge_site_info,
 )
+from tesla_fleet_api.tesla.charging import ChargingSession
 from tesla_fleet_api.tesla.powerwall import (
     PowerwallClient,
     PowerwallEnergySite,
@@ -79,6 +81,7 @@ def _get_retry_after(e: TeslaFleetError) -> float:
 
 VEHICLE_WAIT = timedelta(minutes=15)
 METADATA_INTERVAL = timedelta(hours=1)
+CHARGING_HISTORY_INTERVAL = timedelta(hours=6)
 # Longer than the 15 idle minutes a car needs to fall asleep, so the reads alone
 # do not keep an idle car awake.
 CHARGE_ON_SOLAR_INTERVAL = timedelta(minutes=20)
@@ -165,6 +168,82 @@ class TeslemetryMetadataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ) from e
 
         return data
+
+
+class TeslemetryChargingHistoryCoordinator(
+    DataUpdateCoordinator[dict[str, list[ChargingSession]] | None]
+):
+    """Coordinator to poll Supercharger charging history for the account."""
+
+    config_entry: TeslemetryConfigEntry
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: TeslemetryConfigEntry,
+        teslemetry: Teslemetry,
+        vins: set[str],
+    ) -> None:
+        """Initialize Teslemetry Charging History coordinator."""
+        super().__init__(
+            hass,
+            LOGGER,
+            config_entry=config_entry,
+            name="Teslemetry Charging History",
+            update_interval=CHARGING_HISTORY_INTERVAL,
+        )
+        self.teslemetry = teslemetry
+        self.vins = frozenset(vins)
+
+    @override
+    async def _async_update_data(self) -> dict[str, list[ChargingSession]]:
+        """Fetch all Supercharger sessions and group them by active VIN."""
+        try:
+            sessions = await async_call_with_token_refresh(
+                self.hass,
+                self.config_entry,
+                self.teslemetry.charging.sessions_history,
+            )
+        except (InvalidToken, SubscriptionRequired, LoginRequired) as e:
+            raise ConfigEntryAuthFailed from e
+        except Forbidden as e:
+            # Do not raise the shared missing_scopes repair, which the vehicle
+            # coordinator clears on its next poll.
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="update_failed_missing_scopes",
+            ) from e
+        except InvalidResponse as e:
+            # InvalidResponse is in RETRY_EXCEPTIONS and would retry every 10s.
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="update_failed",
+                translation_placeholders={"message": e.message},
+            ) from e
+        except (RateLimited, ServiceUnavailable, GatewayTimeout) as e:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="update_failed",
+                translation_placeholders={"message": e.message},
+                retry_after=_get_retry_after(e),
+            ) from e
+        except TeslaFleetError as e:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="update_failed",
+                translation_placeholders={"message": e.message},
+            ) from e
+        except (ClientError, TimeoutError) as e:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="not_ready_connection_error",
+            ) from e
+
+        grouped: dict[str, list[ChargingSession]] = {vin: [] for vin in self.vins}
+        for session in sessions:
+            if session.vin in grouped:
+                grouped[session.vin].append(session)
+        return grouped
 
 
 class TeslemetryVehicleDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
