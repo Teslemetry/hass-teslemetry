@@ -2879,6 +2879,57 @@ async def test_ignored_gateway_repair_kept_on_setup(
     assert not [event for event in events if event.data["action"] == "remove"]
 
 
+@pytest.mark.parametrize("dismissed", [False, True])
+async def test_restored_gateway_repair_reactivated_after_failed_polls(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+    issue_registry: ir.IssueRegistry,
+    mock_powerwall_connect: AsyncMock,
+    dismissed: bool,
+) -> None:
+    """A repair restored inactive by a restart is raised again, still dismissed if it was.
+
+    Regression from #434: an outage spanning a restart must show the repair again.
+    """
+    entry = _entry_with_powerwall()
+    entry.add_to_hass(hass)
+    _create_gateway_issue(hass, SITE_ID, entry.entry_id, entry.entry_id)
+    ir.async_ignore_issue(hass, DOMAIN, GATEWAY_ISSUE_ID, dismissed)
+    issue = issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID)
+    assert issue is not None
+    dismissed_version = issue.dismissed_version
+    assert (dismissed_version is not None) is dismissed
+
+    # A restart restores the issue from storage, where it is saved without its content.
+    hass_storage[ir.STORAGE_KEY] = {
+        "version": ir.STORAGE_VERSION_MAJOR,
+        "minor_version": ir.STORAGE_VERSION_MINOR,
+        "key": ir.STORAGE_KEY,
+        "data": {"issues": [issue.to_json()]},
+    }
+    await ir.async_load(hass)
+    issue = issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID)
+    assert issue is not None
+    assert not issue.active
+
+    mock_powerwall_connect.side_effect = PowerwallConnectionError("unreachable")
+    await _setup_entry_with_powerwall(hass, entry, AsyncMock(return_value=None))
+    await _fail_local_polls(hass, freezer, ENERGY_LIVE_LOCAL_FAILURE_THRESHOLD - 1)
+    issue = issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID)
+    assert issue is not None
+    assert not issue.active
+
+    await _tick_local_live(
+        hass, freezer, 2 ** (ENERGY_LIVE_LOCAL_FAILURE_THRESHOLD - 1)
+    )
+    issue = issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID)
+    assert issue is not None
+    assert issue.active
+    assert issue.is_fixable
+    assert issue.dismissed_version == dismissed_version
+
+
 async def test_stale_gateway_repairs_deleted_on_setup(
     hass: HomeAssistant, issue_registry: ir.IssueRegistry
 ) -> None:
