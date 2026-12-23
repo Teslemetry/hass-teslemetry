@@ -55,13 +55,18 @@ from custom_components.teslemetry.const import (
     SUBENTRY_TYPE_ENERGY_SITE,
     SUBENTRY_TYPE_VEHICLE,
 )
-from custom_components.teslemetry.coordinator import METADATA_INTERVAL
+from custom_components.teslemetry.coordinator import (
+    ENERGY_LIVE_INTERVAL,
+    ENERGY_LIVE_LOCAL_FAILURE_THRESHOLD,
+    METADATA_INTERVAL,
+)
 from custom_components.teslemetry.repairs import (
     BluetoothKeyRepairFlow,
     async_create_fix_flow,
 )
 from custom_components.teslemetry.services import TeslemetryService
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
+from homeassistant.components.network import Adapter
 from homeassistant.components.repairs import ConfirmRepairFlow, FlowType
 from homeassistant.config_entries import (
     SOURCE_RECONFIGURE,
@@ -1369,6 +1374,7 @@ def mock_powerwall_client() -> Generator[MagicMock]:
     client = MagicMock()
     client.__aenter__ = AsyncMock(return_value=client)
     client.__aexit__ = AsyncMock(return_value=False)
+    client.din = None
     client.connect = AsyncMock(
         return_value=GATEWAY_DIN, side_effect=PowerwallConnectionError("unreachable")
     )
@@ -1380,8 +1386,34 @@ def mock_powerwall_client() -> Generator[MagicMock]:
         yield client
 
 
+def _adapter(address: str, network_prefix: int = 24) -> Adapter:
+    """Return an enabled network adapter with one IPv4 address."""
+    return Adapter(
+        name="eth0",
+        index=0,
+        enabled=True,
+        auto=True,
+        default=True,
+        ipv4=[{"address": address, "network_prefix": network_prefix}],
+        ipv6=[],
+    )
+
+
+async def _fail_local_polls(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Advance through enough failed local live polls to raise gateway_not_found."""
+    for poll in range(ENERGY_LIVE_LOCAL_FAILURE_THRESHOLD):
+        for _ in range(2**poll):
+            freezer.tick(ENERGY_LIVE_INTERVAL)
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done()
+
+
 async def _setup_entry_with_lost_gateway(
-    hass: HomeAssistant, subentry_data: dict[str, Any] | None = None
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    subentry_data: dict[str, Any] | None = None,
 ) -> MockConfigEntry:
     """Set up an entry whose paired gateway could not be found."""
     assert await async_setup_component(hass, "repairs", {})
@@ -1415,13 +1447,14 @@ async def _setup_entry_with_lost_gateway(
     ):
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
+    await _fail_local_polls(hass, freezer)
     return entry
 
 
-def _host_default(result: dict[str, Any]) -> str:
-    """Return the host field default from a serialized host form."""
+def _host_default(result: dict[str, Any]) -> str | None:
+    """Return the host field default from a serialized host form, or None if blank."""
     return next(
-        field["default"]
+        field.get("default")
         for field in result["data_schema"]
         if field["name"] == CONF_HOST
     )
@@ -1429,12 +1462,13 @@ def _host_default(result: dict[str, Any]) -> str:
 
 async def test_gateway_repair_fixed_through_cloud(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     hass_client: ClientSessionGenerator,
     issue_registry: ir.IssueRegistry,
     mock_powerwall_client: MagicMock,
 ) -> None:
     """The fix flow persists the address the cloud reports once it verifies."""
-    entry = await _setup_entry_with_lost_gateway(hass)
+    entry = await _setup_entry_with_lost_gateway(hass, freezer)
     assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is not None
     client = await hass_client()
 
@@ -1458,6 +1492,7 @@ async def test_gateway_repair_fixed_through_cloud(
 
 async def test_gateway_repair_verifies_gateway_1_with_full_password(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     hass_client: ClientSessionGenerator,
     issue_registry: ir.IssueRegistry,
 ) -> None:
@@ -1465,12 +1500,15 @@ async def test_gateway_repair_verifies_gateway_1_with_full_password(
     gateway = MagicMock()
     gateway.__aenter__ = AsyncMock(return_value=gateway)
     gateway.__aexit__ = AsyncMock(return_value=False)
+    gateway.din = None
     gateway.connect = AsyncMock(side_effect=PowerwallConnectionError("unreachable"))
     gateway.get_status = AsyncMock()
     with patch("custom_components.teslemetry.helpers.PowerwallClient") as mock_client:
         mock_client.legacy_gateway.return_value = gateway
         entry = await _setup_entry_with_lost_gateway(
-            hass, {CONF_PASSWORD: "long-wifi-password", CONF_LEGACY_GATEWAY: True}
+            hass,
+            freezer,
+            {CONF_PASSWORD: "long-wifi-password", CONF_LEGACY_GATEWAY: True},
         )
         assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is not None
         client = await hass_client()
@@ -1500,13 +1538,15 @@ async def test_gateway_repair_verifies_gateway_1_with_full_password(
 
 
 @pytest.mark.parametrize(
-    ("lookup_result", "expected_default", "lookup_errors"),
+    ("lookup_result", "expected_step", "expected_default", "lookup_errors"),
     [
-        pytest.param([None], HOST, {}, id="no_address"),
-        pytest.param(InvalidResponse(), HOST, {}, id="invalid_response"),
-        pytest.param(ClientError(), HOST, {}, id="client_error"),
+        pytest.param([None], "host_off_network", None, {}, id="no_address"),
+        pytest.param(InvalidResponse(), "host", HOST, {}, id="invalid_response"),
+        pytest.param(ClientError(), "host", HOST, {}, id="client_error"),
+        pytest.param(TimeoutError(), "host", HOST, {}, id="timeout_error"),
         pytest.param(
             [NEW_HOST],
+            "host",
             NEW_HOST,
             {"base": "cannot_connect"},
             id="new_address_unreachable",
@@ -1541,12 +1581,14 @@ async def test_gateway_repair_verifies_gateway_1_with_full_password(
 )
 async def test_gateway_repair_manual_address(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     hass_client: ClientSessionGenerator,
     issue_registry: ir.IssueRegistry,
     caplog: pytest.LogCaptureFixture,
     mock_powerwall_client: MagicMock,
     lookup_result: list[str | None] | Exception,
-    expected_default: str,
+    expected_step: str,
+    expected_default: str | None,
     lookup_errors: dict[str, str],
     connect_error: Exception | None,
     status_error: PowerwallError | None,
@@ -1555,13 +1597,13 @@ async def test_gateway_repair_manual_address(
 ) -> None:
     """The fix flow asks for the address when the cloud lookup cannot fix it."""
     caplog.set_level(logging.DEBUG, logger="custom_components.teslemetry")
-    entry = await _setup_entry_with_lost_gateway(hass)
+    entry = await _setup_entry_with_lost_gateway(hass, freezer)
     client = await hass_client()
 
     with patch(FIND_GATEWAY_ADDRESS, new=AsyncMock(side_effect=lookup_result)):
         result = await start_repair_fix_flow(client, DOMAIN, GATEWAY_ISSUE_ID)
     assert result["type"] == FlowResultType.FORM
-    assert result["step_id"] == "host"
+    assert result["step_id"] == expected_step
     assert result["description_placeholders"] == {"site": "Energy Site"}
     assert _host_default(result) == expected_default
     assert result["errors"] == lookup_errors
@@ -1572,6 +1614,7 @@ async def test_gateway_repair_manual_address(
         client, result["flow_id"], json={CONF_HOST: MANUAL_HOST}
     )
     assert result["type"] == FlowResultType.FORM
+    assert result["step_id"] == expected_step
     assert result["errors"] == {"base": error}
     assert _host_default(result) == MANUAL_HOST
     assert expected_log in caplog.text
@@ -1591,12 +1634,109 @@ async def test_gateway_repair_manual_address(
     assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is None
 
 
+@pytest.mark.parametrize(
+    ("adapter", "expected_step"),
+    [
+        pytest.param(_adapter("192.168.3.10", 24), "host_internal", id="home_lan"),
+        pytest.param(_adapter("192.168.0.10", 16), "host_internal", id="wider_bridge"),
+        pytest.param(_adapter("192.168.90.10", 24), "host", id="on_internal_network"),
+    ],
+)
+async def test_gateway_repair_internal_address(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+    mock_powerwall_client: MagicMock,
+    adapter: Adapter,
+    expected_step: str,
+) -> None:
+    """When only 192.168.90.x is reported, warn off-network and still offer it last."""
+    entry = await _setup_entry_with_lost_gateway(hass, freezer)
+    client = await hass_client()
+    internal_status = {
+        "response": {
+            "eth": {"ipv4_config": {"address": "192.168.90.2"}},
+            "wifi": {},
+        }
+    }
+
+    with (
+        patch(
+            "tesla_fleet_api.teslemetry.energysite.TeslemetryEnergySite.get_networking_status",
+            return_value=internal_status,
+        ),
+        patch(
+            "homeassistant.components.network.async_get_adapters",
+            return_value=[adapter],
+        ),
+    ):
+        result = await start_repair_fix_flow(client, DOMAIN, GATEWAY_ISSUE_ID)
+
+    assert result["type"] == FlowResultType.FORM
+    assert result["step_id"] == expected_step
+    assert _host_default(result) == "192.168.90.2"
+    assert result["errors"] == {"base": "cannot_connect"}
+
+    mock_powerwall_client.connect.side_effect = None
+    with patch.object(hass.config_entries, "async_schedule_reload") as mock_reload:
+        result = await process_repair_fix_flow(
+            client, result["flow_id"], json={CONF_HOST: NEW_HOST}
+        )
+
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    subentry = entry.get_subentries_of_type(SUBENTRY_TYPE_ENERGY_SITE)[0]
+    assert subentry.data[CONF_HOST] == NEW_HOST
+    mock_reload.assert_called_once_with(entry.entry_id)
+    assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is None
+
+
+async def test_gateway_repair_internal_address_bridged_auto_fixes(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+    mock_powerwall_client: MagicMock,
+) -> None:
+    """When bridged into 192.168.90.0/24 and it connects, the fix flow saves it."""
+    entry = await _setup_entry_with_lost_gateway(hass, freezer)
+    client = await hass_client()
+    internal_status = {
+        "response": {
+            "eth": {"ipv4_config": {"address": "192.168.90.2"}},
+            "wifi": {},
+        }
+    }
+
+    mock_powerwall_client.connect.side_effect = None
+    with (
+        patch(
+            "tesla_fleet_api.teslemetry.energysite.TeslemetryEnergySite.get_networking_status",
+            return_value=internal_status,
+        ),
+        patch(
+            "homeassistant.components.network.async_get_adapters",
+            return_value=[_adapter("192.168.3.10", 24)],
+        ),
+        patch.object(hass.config_entries, "async_schedule_reload") as mock_reload,
+    ):
+        result = await start_repair_fix_flow(client, DOMAIN, GATEWAY_ISSUE_ID)
+
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    subentry = entry.get_subentries_of_type(SUBENTRY_TYPE_ENERGY_SITE)[0]
+    assert subentry.data[CONF_HOST] == "192.168.90.2"
+    mock_reload.assert_called_once_with(entry.entry_id)
+    assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is None
+
+
 @pytest.mark.usefixtures("mock_powerwall_client")
 async def test_gateway_repair_key_load_failure_aborts(
-    hass: HomeAssistant, hass_client: ClientSessionGenerator
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    hass_client: ClientSessionGenerator,
 ) -> None:
     """The fix flow aborts when the RSA key cannot be loaded."""
-    await _setup_entry_with_lost_gateway(hass)
+    await _setup_entry_with_lost_gateway(hass, freezer)
     client = await hass_client()
 
     with patch(
@@ -1619,12 +1759,13 @@ async def test_gateway_repair_key_load_failure_aborts(
 @pytest.mark.usefixtures("mock_powerwall_client")
 async def test_gateway_repair_aborts_without_loaded_site(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     hass_client: ClientSessionGenerator,
     entry_id: str | None,
     subentry_id: str | None,
 ) -> None:
     """The fix flow aborts when its entry or site is no longer loaded."""
-    entry = await _setup_entry_with_lost_gateway(hass)
+    entry = await _setup_entry_with_lost_gateway(hass, freezer)
     subentry = entry.get_subentries_of_type(SUBENTRY_TYPE_ENERGY_SITE)[0]
     ir.async_create_issue(
         hass,
