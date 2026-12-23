@@ -1,16 +1,18 @@
 """Test the Teslemetry services."""
 
 from copy import deepcopy
-from datetime import time
+from datetime import UTC, datetime, time
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from tesla_fleet_api.const import Scope
 from tesla_fleet_api.exceptions import InvalidResource
+from tesla_fleet_api.tesla.charging import ChargingFee, ChargingInvoice, ChargingSession
 from tesla_fleet_api.tesla.powerwall import (
     PowerwallCommandError,
     PowerwallConnectionError,
@@ -35,6 +37,7 @@ from homeassistant.const import (
     CONF_LATITUDE,
     CONF_LONGITUDE,
     CONF_PASSWORD,
+    Platform,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -1197,3 +1200,155 @@ async def test_battery_services_other_invalid_resource(
         )
         is None
     )
+
+
+async def test_get_charging_history_without_and_with_dates(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_charging_history: AsyncMock,
+) -> None:
+    """Test teslemetry.get_charging_history returns serialized sessions with and without dates."""
+    entry = await setup_platform(hass, [Platform.SENSOR])
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "LRW3F7EK4NC700000"), entry.entry_id
+    )
+    assert device
+
+    session = ChargingSession(
+        session_id="9001",
+        vin="LRW3F7EK4NC700000",
+        site_location_name="Brisbane Supercharger",
+        charge_start_date_time=datetime(2026, 8, 1, 10, 0, tzinfo=UTC),
+        charge_stop_date_time=datetime(2026, 8, 1, 10, 30, tzinfo=UTC),
+        unlatch_date_time=datetime(2026, 8, 1, 10, 31, tzinfo=UTC),
+        country_code="AU",
+        billing_type="SUPERCHARGING",
+        vehicle_make_type="TESLA",
+        fees=(
+            ChargingFee(
+                session_fee_id="fee-9001",
+                fee_type="CHARGING",
+                currency_code="AUD",
+                pricing_type="STANDARD",
+                uom="kwh",
+                rate_base=0.46,
+                usage_base=42.5,
+                total_base=19.55,
+                total_due=19.55,
+                net_due=17.77,
+                is_paid=True,
+                status="PAID",
+                raw={},
+            ),
+        ),
+        invoices=(
+            ChargingInvoice(
+                file_name="invoice-9001.pdf",
+                content_id="inv-9001",
+                invoice_type="FINAL",
+                raw={},
+            ),
+        ),
+        raw={},
+    )
+    mock_charging_history.return_value = [session]
+
+    # Without dates
+    response = await hass.services.async_call(
+        DOMAIN,
+        TeslemetryService.GET_CHARGING_HISTORY,
+        {CONF_DEVICE_ID: device.id},
+        blocking=True,
+        return_response=True,
+    )
+    mock_charging_history.assert_called_with(
+        vin="LRW3F7EK4NC700000", start=None, end=None
+    )
+    assert response == {
+        "sessions": [
+            {
+                "session_id": "9001",
+                "vin": "LRW3F7EK4NC700000",
+                "site_location_name": "Brisbane Supercharger",
+                "charge_start_date_time": "2026-08-01T10:00:00+00:00",
+                "charge_stop_date_time": "2026-08-01T10:30:00+00:00",
+                "unlatch_date_time": "2026-08-01T10:31:00+00:00",
+                "country_code": "AU",
+                "billing_type": "SUPERCHARGING",
+                "energy": 42.5,
+                "costs": {"AUD": 19.55},
+                "fees": [
+                    {
+                        "session_fee_id": "fee-9001",
+                        "fee_type": "CHARGING",
+                        "currency_code": "AUD",
+                        "pricing_type": "STANDARD",
+                        "uom": "kwh",
+                        "rate_base": 0.46,
+                        "usage_base": 42.5,
+                        "total_base": 19.55,
+                        "total_due": 19.55,
+                        "net_due": 17.77,
+                        "is_paid": True,
+                        "status": "PAID",
+                    }
+                ],
+                "invoices": [
+                    {
+                        "file_name": "invoice-9001.pdf",
+                        "content_id": "inv-9001",
+                        "invoice_type": "FINAL",
+                    }
+                ],
+            }
+        ]
+    }
+
+    # With start_time and end_time
+    start = datetime(2026, 8, 1, 0, 0, tzinfo=UTC)
+    end = datetime(2026, 8, 31, 23, 59, tzinfo=UTC)
+    await hass.services.async_call(
+        DOMAIN,
+        TeslemetryService.GET_CHARGING_HISTORY,
+        {
+            CONF_DEVICE_ID: device.id,
+            TeslemetryServiceArgument.START_TIME: start.isoformat(),
+            TeslemetryServiceArgument.END_TIME: end.isoformat(),
+        },
+        blocking=True,
+        return_response=True,
+    )
+    mock_charging_history.assert_called_with(
+        vin="LRW3F7EK4NC700000", start=start, end=end
+    )
+
+
+async def test_get_charging_history_missing_scope(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_metadata: AsyncMock,
+    mock_charging_history: AsyncMock,
+) -> None:
+    """Test teslemetry.get_charging_history raises missing_scope without vehicle_charging_cmds."""
+    metadata = deepcopy(METADATA)
+    metadata["scopes"] = [
+        s for s in METADATA["scopes"] if s != Scope.VEHICLE_CHARGING_CMDS
+    ]
+    mock_metadata.return_value = metadata
+
+    entry = await setup_platform(hass, [Platform.SENSOR])
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "LRW3F7EK4NC700000"), entry.entry_id
+    )
+    assert device
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN,
+            TeslemetryService.GET_CHARGING_HISTORY,
+            {CONF_DEVICE_ID: device.id},
+            blocking=True,
+            return_response=True,
+        )
+    assert exc_info.value.translation_key == "missing_scope"
+    mock_charging_history.assert_not_called()

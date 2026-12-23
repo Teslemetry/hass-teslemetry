@@ -120,6 +120,7 @@ from .const import (
 )
 from .coordinator import (
     TeslemetryChargeOnSolarCoordinator,
+    TeslemetryChargingHistoryCoordinator,
     TeslemetryEnergyHistoryCoordinator,
     TeslemetryEnergySiteInfoCoordinator,
     TeslemetryEnergySiteLiveCoordinator,
@@ -1016,6 +1017,21 @@ def _async_subscribe_labs(
     )
 
 
+def _setup_charging_history(
+    hass: HomeAssistant,
+    entry: TeslemetryConfigEntry,
+    teslemetry: Teslemetry,
+    scopes: list[Scope],
+    vehicles: list[TeslemetryVehicleData],
+) -> TeslemetryChargingHistoryCoordinator | None:
+    """Create the account-wide charging history coordinator when authorized."""
+    if Scope.VEHICLE_CHARGING_CMDS not in scopes or not vehicles:
+        return None
+    return TeslemetryChargingHistoryCoordinator(
+        hass, entry, teslemetry, {vehicle.vin for vehicle in vehicles}
+    )
+
+
 def _setup_roadster(
     hass: HomeAssistant,
     entry: TeslemetryConfigEntry,
@@ -1588,6 +1604,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -
         hass, entry, scopes, vehicles
     )
 
+    charging_history_coordinator = _setup_charging_history(
+        hass, entry, teslemetry, scopes, vehicles
+    )
+
     entry.runtime_data = TeslemetryData(
         vehicles=vehicles,
         energysites=energysites,
@@ -1596,8 +1616,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -
         metadata_coordinator=metadata_coordinator,
         charge_on_solar_store=charge_on_solar_store,
         roadster=roadster,
+        charging_history_coordinator=charging_history_coordinator,
     )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    if charging_history_coordinator is not None:
+        # Run the first read in the background so it cannot delay or fail setup.
+        entry.async_create_background_task(
+            hass,
+            charging_history_coordinator.async_refresh(),
+            "Teslemetry Charging History",
+        )
 
     _setup_subentry_change_reload(hass, entry)
 

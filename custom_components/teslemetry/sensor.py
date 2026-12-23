@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from decimal import Decimal
 from functools import partial
 from typing import TYPE_CHECKING, Any, override
 
@@ -51,6 +52,7 @@ from homeassistant.const import (
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 from homeassistant.util import dt as dt_util
@@ -58,8 +60,13 @@ from homeassistant.util.unit_conversion import PressureConverter
 from homeassistant.util.variance import ignore_variance
 
 from .const import ENERGY_HISTORY_FIELDS
-from .coordinator import PERIOD_START, WALL_CONNECTOR_TOTALS
+from .coordinator import (
+    PERIOD_START,
+    WALL_CONNECTOR_TOTALS,
+    TeslemetryChargingHistoryCoordinator,
+)
 from .entity import (
+    TeslemetryChargingHistoryEntity,
     TeslemetryEnergyHistoryEntity,
     TeslemetryEnergyInfoEntity,
     TeslemetryEnergyLiveEntity,
@@ -2199,6 +2206,24 @@ async def async_setup_entry(
     if (roadster := entry.runtime_data.roadster) is not None:
         entities.append(TeslemetryRoadsterBatterySensorEntity(roadster, entry.entry_id))
 
+    added_supercharger_ids: set[str] = set()
+    if (
+        charging_history_coordinator := entry.runtime_data.charging_history_coordinator
+    ) is not None:
+        vehicles_by_vin = {
+            vehicle.vin: vehicle for vehicle in entry.runtime_data.vehicles
+        }
+        recreated = _recreate_supercharger_sensors(
+            hass,
+            entry.entry_id,
+            vehicles_by_vin,
+            charging_history_coordinator,
+        )
+        entities.extend(recreated)
+        added_supercharger_ids.update(
+            entity.unique_id for entity in recreated if entity.unique_id
+        )
+
     async_remove_stale_vehicle_entities(
         hass,
         entry.entry_id,
@@ -2207,6 +2232,35 @@ async def async_setup_entry(
         {entity.unique_id for entity in entities if entity.unique_id},
     )
     async_add_entities(entities)
+
+    if charging_history_coordinator is not None:
+        # Keep one permanent discovery listener so the coordinator keeps polling
+        # even before any vehicle has a Supercharger session.
+        first_read_done = charging_history_coordinator.data is not None
+
+        @callback
+        def _async_discover_supercharger_sensors() -> None:
+            nonlocal first_read_done
+            if charging_history_coordinator.data is None:
+                return
+            is_later_read = first_read_done
+            first_read_done = True
+            new_entities = _discover_supercharger_sensors(
+                entry.runtime_data.vehicles,
+                charging_history_coordinator,
+                added_supercharger_ids,
+                seed_zero=is_later_read,
+            )
+            if new_entities:
+                async_add_entities(new_entities)
+
+        entry.async_on_unload(
+            charging_history_coordinator.async_add_listener(
+                _async_discover_supercharger_sensors
+            )
+        )
+        if first_read_done:
+            _async_discover_supercharger_sensors()
 
 
 class TeslemetryStreamSensorEntity(TeslemetryVehicleStreamEntity, RestoreSensor):
@@ -2681,3 +2735,315 @@ class TeslemetryRoadsterBatterySensorEntity(SensorEntity):
         self.async_on_remove(
             self.roadster.async_add_listener(self.async_write_ha_state)
         )
+
+
+SUPERCHARGER_ENERGY_KEY = "supercharger_energy"
+SUPERCHARGER_COST_PREFIX = "supercharger_cost_"
+LAST_SUPERCHARGER_SESSION_KEY = "last_supercharger_session"
+LAST_SUPERCHARGER_ENERGY_KEY = "last_supercharger_energy"
+LAST_SUPERCHARGER_COST_KEY = "last_supercharger_cost"
+LAST_SUPERCHARGER_LOCATION_KEY = "last_supercharger_location"
+
+
+class TeslemetrySuperchargerEnergySensorEntity(
+    TeslemetryChargingHistoryEntity, SensorEntity
+):
+    """Lifetime Supercharger energy billed in kWh for a vehicle."""
+
+    _attr_translation_key = SUPERCHARGER_ENERGY_KEY
+    _attr_device_class = SensorDeviceClass.ENERGY
+    _attr_state_class = SensorStateClass.TOTAL
+    _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
+    _attr_suggested_display_precision = 2
+
+    def __init__(
+        self,
+        data: TeslemetryVehicleData,
+        coordinator: TeslemetryChargingHistoryCoordinator,
+    ) -> None:
+        """Initialize the Supercharger energy sensor."""
+        super().__init__(data, coordinator, SUPERCHARGER_ENERGY_KEY)
+
+    @property
+    @override
+    def native_value(self) -> float | None:
+        """Return total kWh across all kWh-billed Supercharger sessions."""
+        if self.coordinator.data is None:
+            return None
+        total = Decimal(0)
+        for session in self._sessions:
+            if session.energy is not None:
+                total += Decimal(str(session.energy))
+        return float(total)
+
+
+class TeslemetrySuperchargerCostSensorEntity(
+    TeslemetryChargingHistoryEntity, SensorEntity
+):
+    """Lifetime tax-inclusive Supercharger cost in one currency for a vehicle."""
+
+    _attr_translation_key = "supercharger_cost"
+    _attr_device_class = SensorDeviceClass.MONETARY
+    _attr_state_class = SensorStateClass.TOTAL
+    _attr_suggested_display_precision = 2
+
+    def __init__(
+        self,
+        data: TeslemetryVehicleData,
+        coordinator: TeslemetryChargingHistoryCoordinator,
+        currency: str,
+        *,
+        seed_zero: bool = False,
+    ) -> None:
+        """Initialize the Supercharger cost sensor for one currency."""
+        self._currency = currency.upper()
+        self._seed_zero = seed_zero
+        self._writing_zero = False
+        self._attr_native_unit_of_measurement = self._currency
+        self._attr_translation_placeholders = {"currency": self._currency}
+        super().__init__(
+            data,
+            coordinator,
+            f"{SUPERCHARGER_COST_PREFIX}{self._currency.lower()}",
+        )
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Seed 0 before the first reading of a currency discovered on a later read."""
+        await super().async_added_to_hass()
+        if self._seed_zero:
+            self._seed_zero = False
+            self._writing_zero = True
+            # Leave _writing_zero set for add_to_platform_finish's initial state
+            # write so Home Assistant records 0.0 as the zero point, then write
+            # the real total on the next loop turn.
+            handle = self.hass.loop.call_soon(self._async_finish_zero_seed)
+            self.async_on_remove(handle.cancel)
+
+    @callback
+    def _async_finish_zero_seed(self) -> None:
+        """Write the actual lifetime cost after the initial 0.0 state."""
+        self._writing_zero = False
+        self.async_write_ha_state()
+
+    @property
+    @override
+    def native_value(self) -> float | None:
+        """Return total billed cost in this currency."""
+        if self._writing_zero:
+            return 0.0
+        if self.coordinator.data is None:
+            return None
+        total = Decimal(0)
+        for session in self._sessions:
+            if (amount := session.costs.get(self._currency)) is not None:
+                total += Decimal(str(amount))
+        return float(total)
+
+
+class TeslemetryLastSuperchargerSessionSensorEntity(
+    TeslemetryChargingHistoryEntity, SensorEntity
+):
+    """End time of the vehicle's most recent Supercharger session."""
+
+    _attr_translation_key = LAST_SUPERCHARGER_SESSION_KEY
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def __init__(
+        self,
+        data: TeslemetryVehicleData,
+        coordinator: TeslemetryChargingHistoryCoordinator,
+    ) -> None:
+        """Initialize the last Supercharger session timestamp sensor."""
+        super().__init__(data, coordinator, LAST_SUPERCHARGER_SESSION_KEY)
+
+    @property
+    @override
+    def native_value(self) -> datetime | None:
+        """Return the stop timestamp of the newest session."""
+        if not (sessions := self._sessions):
+            return None
+        stop = sessions[0].charge_stop_date_time
+        if stop is not None and stop.tzinfo is None:
+            return stop.replace(tzinfo=dt_util.UTC)
+        return stop
+
+
+class TeslemetryLastSuperchargerEnergySensorEntity(
+    TeslemetryChargingHistoryEntity, SensorEntity
+):
+    """Energy billed on the vehicle's most recent Supercharger session."""
+
+    _attr_translation_key = LAST_SUPERCHARGER_ENERGY_KEY
+    _attr_device_class = SensorDeviceClass.ENERGY
+    _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
+    _attr_suggested_display_precision = 2
+
+    def __init__(
+        self,
+        data: TeslemetryVehicleData,
+        coordinator: TeslemetryChargingHistoryCoordinator,
+    ) -> None:
+        """Initialize the last Supercharger energy sensor."""
+        super().__init__(data, coordinator, LAST_SUPERCHARGER_ENERGY_KEY)
+
+    @property
+    @override
+    def native_value(self) -> float | None:
+        """Return the kWh of the newest session, or None when billed by time."""
+        if not (sessions := self._sessions):
+            return None
+        return sessions[0].energy
+
+
+class TeslemetryLastSuperchargerCostSensorEntity(
+    TeslemetryChargingHistoryEntity, SensorEntity
+):
+    """Tax-inclusive billed cost of the vehicle's most recent Supercharger session."""
+
+    _attr_translation_key = LAST_SUPERCHARGER_COST_KEY
+    _attr_device_class = SensorDeviceClass.MONETARY
+    _attr_suggested_display_precision = 2
+
+    def __init__(
+        self,
+        data: TeslemetryVehicleData,
+        coordinator: TeslemetryChargingHistoryCoordinator,
+    ) -> None:
+        """Initialize the last Supercharger cost sensor."""
+        super().__init__(data, coordinator, LAST_SUPERCHARGER_COST_KEY)
+
+    @property
+    @override
+    def native_unit_of_measurement(self) -> str | None:
+        """Return the currency when the newest session has exactly one currency."""
+        if not (sessions := self._sessions):
+            return None
+        costs = sessions[0].costs
+        if len(costs) != 1:
+            return None
+        return next(iter(costs))
+
+    @property
+    @override
+    def native_value(self) -> float | None:
+        """Return the cost when the newest session has exactly one currency."""
+        if not (sessions := self._sessions):
+            return None
+        costs = sessions[0].costs
+        if len(costs) != 1:
+            return None
+        return next(iter(costs.values()))
+
+
+class TeslemetryLastSuperchargerLocationSensorEntity(
+    TeslemetryChargingHistoryEntity, SensorEntity
+):
+    """Site name of the vehicle's most recent Supercharger session."""
+
+    _attr_translation_key = LAST_SUPERCHARGER_LOCATION_KEY
+
+    def __init__(
+        self,
+        data: TeslemetryVehicleData,
+        coordinator: TeslemetryChargingHistoryCoordinator,
+    ) -> None:
+        """Initialize the last Supercharger location sensor."""
+        super().__init__(data, coordinator, LAST_SUPERCHARGER_LOCATION_KEY)
+
+    @property
+    @override
+    def native_value(self) -> str | None:
+        """Return the site name of the newest session."""
+        if not (sessions := self._sessions):
+            return None
+        return sessions[0].site_location_name
+
+
+_SUPERCHARGER_FIXED_SENSORS: dict[str, type[TeslemetryChargingHistoryEntity]] = {
+    SUPERCHARGER_ENERGY_KEY: TeslemetrySuperchargerEnergySensorEntity,
+    LAST_SUPERCHARGER_SESSION_KEY: TeslemetryLastSuperchargerSessionSensorEntity,
+    LAST_SUPERCHARGER_ENERGY_KEY: TeslemetryLastSuperchargerEnergySensorEntity,
+    LAST_SUPERCHARGER_COST_KEY: TeslemetryLastSuperchargerCostSensorEntity,
+    LAST_SUPERCHARGER_LOCATION_KEY: TeslemetryLastSuperchargerLocationSensorEntity,
+}
+
+_LAST_SUPERCHARGER_SENSORS: tuple[
+    tuple[str, type[TeslemetryChargingHistoryEntity]], ...
+] = (
+    (LAST_SUPERCHARGER_SESSION_KEY, TeslemetryLastSuperchargerSessionSensorEntity),
+    (LAST_SUPERCHARGER_ENERGY_KEY, TeslemetryLastSuperchargerEnergySensorEntity),
+    (LAST_SUPERCHARGER_COST_KEY, TeslemetryLastSuperchargerCostSensorEntity),
+    (LAST_SUPERCHARGER_LOCATION_KEY, TeslemetryLastSuperchargerLocationSensorEntity),
+)
+
+
+def _recreate_supercharger_sensors(
+    hass: HomeAssistant,
+    config_entry_id: str,
+    vehicles_by_vin: dict[str, TeslemetryVehicleData],
+    coordinator: TeslemetryChargingHistoryCoordinator,
+) -> list[SensorEntity]:
+    """Recreate previously registered Supercharger sensors as unavailable until data arrives."""
+    entity_registry = er.async_get(hass)
+    recreated: list[SensorEntity] = []
+    for reg_entry in er.async_entries_for_config_entry(
+        entity_registry, config_entry_id
+    ):
+        if reg_entry.domain != Platform.SENSOR or "-" not in reg_entry.unique_id:
+            continue
+        vin, suffix = reg_entry.unique_id.split("-", 1)
+        vehicle = vehicles_by_vin.get(vin)
+        if vehicle is None:
+            continue
+        if (sensor_cls := _SUPERCHARGER_FIXED_SENSORS.get(suffix)) is not None:
+            recreated.append(sensor_cls(vehicle, coordinator))
+        elif suffix.startswith(SUPERCHARGER_COST_PREFIX):
+            currency = suffix.removeprefix(SUPERCHARGER_COST_PREFIX)
+            if currency:
+                recreated.append(
+                    TeslemetrySuperchargerCostSensorEntity(
+                        vehicle, coordinator, currency
+                    )
+                )
+    return recreated
+
+
+def _discover_supercharger_sensors(
+    vehicles: list[TeslemetryVehicleData],
+    coordinator: TeslemetryChargingHistoryCoordinator,
+    added_unique_ids: set[str],
+    *,
+    seed_zero: bool,
+) -> list[SensorEntity]:
+    """Create any new Supercharger sensors revealed by the latest coordinator data."""
+    if coordinator.data is None:
+        return []
+    new_entities: list[SensorEntity] = []
+    for vehicle in vehicles:
+        sessions = coordinator.data.get(vehicle.vin, [])
+        energy_uid = f"{vehicle.vin}-{SUPERCHARGER_ENERGY_KEY}"
+        if energy_uid not in added_unique_ids:
+            added_unique_ids.add(energy_uid)
+            new_entities.append(
+                TeslemetrySuperchargerEnergySensorEntity(vehicle, coordinator)
+            )
+        if not sessions:
+            continue
+        for key, sensor_cls in _LAST_SUPERCHARGER_SENSORS:
+            uid = f"{vehicle.vin}-{key}"
+            if uid not in added_unique_ids:
+                added_unique_ids.add(uid)
+                new_entities.append(sensor_cls(vehicle, coordinator))
+        for currency in sorted(
+            {currency for session in sessions for currency in session.costs}
+        ):
+            cost_uid = f"{vehicle.vin}-{SUPERCHARGER_COST_PREFIX}{currency.lower()}"
+            if cost_uid not in added_unique_ids:
+                added_unique_ids.add(cost_uid)
+                new_entities.append(
+                    TeslemetrySuperchargerCostSensorEntity(
+                        vehicle, coordinator, currency, seed_zero=seed_zero
+                    )
+                )
+    return new_entities

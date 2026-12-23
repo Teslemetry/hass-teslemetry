@@ -1,6 +1,7 @@
 """Test the Teslemetry Diagnostics."""
 
 from copy import deepcopy
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -8,9 +9,11 @@ from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
 from pytest_homeassistant.typing import ClientSessionGenerator
 from syrupy.assertion import SnapshotAssertion
+from tesla_fleet_api.tesla.charging import ChargingFee, ChargingInvoice, ChargingSession
 
 from custom_components.teslemetry.const import CONF_VIN, DOMAIN, SUBENTRY_TYPE_VEHICLE
 from custom_components.teslemetry.diagnostics import (
+    SOURCE_CHARGING_HISTORY,
     SOURCE_COMMAND,
     SOURCE_ENABLED,
     SOURCE_STREAMING,
@@ -68,7 +71,11 @@ async def test_diagnostics_streaming_vehicle(
 
     entities = diag["vehicles"][0]["entities"]
     assert entities
-    assert set(entities.values()) == {SOURCE_STREAMING, SOURCE_COMMAND}
+    assert set(entities.values()) == {
+        SOURCE_STREAMING,
+        SOURCE_COMMAND,
+        SOURCE_CHARGING_HISTORY,
+    }
 
 
 async def test_diagnostics_streaming_and_polling_vehicles(
@@ -115,8 +122,16 @@ async def test_diagnostics_streaming_and_polling_vehicles(
     }
 
     assert len(sources) == 2
-    assert sources[POLLED_NAME] == {SOURCE_ENABLED, SOURCE_COMMAND}
-    assert sources[STREAM_NAME] == {SOURCE_STREAMING, SOURCE_COMMAND}
+    assert sources[POLLED_NAME] == {
+        SOURCE_ENABLED,
+        SOURCE_COMMAND,
+        SOURCE_CHARGING_HISTORY,
+    }
+    assert sources[STREAM_NAME] == {
+        SOURCE_STREAMING,
+        SOURCE_COMMAND,
+        SOURCE_CHARGING_HISTORY,
+    }
 
 
 @pytest.mark.parametrize(
@@ -298,3 +313,66 @@ async def test_diagnostics_local_gateway(
         if signal["name"].startswith("PCH_packageSerialNumber_")
     ] == ["**REDACTED**", "**REDACTED**"]
     assert pch_signals[0]["textValue"] == "Pch_Active"
+
+
+async def test_diagnostics_charging_history_redacted(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_charging_history: AsyncMock,
+) -> None:
+    """Test diagnostics redacts VIN, site, session, fee, and invoice ids in charging history."""
+    mock_charging_history.return_value = [
+        ChargingSession(
+            session_id="sess-secret",
+            vin=VEHICLE_VIN,
+            site_location_name="Brisbane Supercharger",
+            charge_start_date_time=datetime(2026, 8, 1, 10, 0, tzinfo=UTC),
+            charge_stop_date_time=datetime(2026, 8, 1, 10, 30, tzinfo=UTC),
+            unlatch_date_time=datetime(2026, 8, 1, 10, 31, tzinfo=UTC),
+            country_code="AU",
+            billing_type="SUPERCHARGING",
+            vehicle_make_type="TESLA",
+            fees=(
+                ChargingFee(
+                    session_fee_id="fee-secret",
+                    fee_type="CHARGING",
+                    currency_code="AUD",
+                    pricing_type="STANDARD",
+                    uom="kwh",
+                    rate_base=0.46,
+                    usage_base=42.5,
+                    total_base=19.55,
+                    total_due=19.55,
+                    net_due=17.77,
+                    is_paid=True,
+                    status="PAID",
+                    raw={},
+                ),
+            ),
+            invoices=(
+                ChargingInvoice(
+                    file_name="invoice-secret.pdf",
+                    content_id="inv-secret",
+                    invoice_type="FINAL",
+                    raw={},
+                ),
+            ),
+            raw={},
+        )
+    ]
+
+    entry = await setup_platform(hass, [Platform.SENSOR])
+    diag = await get_diagnostics_for_config_entry(hass, hass_client, entry)
+
+    history = diag["vehicles"][0]["charging_history"]
+    assert len(history) == 1
+    session = history[0]
+    assert session["session_id"] == "**REDACTED**"
+    assert session["vin"] == "**REDACTED**"
+    assert session["site_location_name"] == "**REDACTED**"
+    assert session["energy"] == 42.5
+    assert session["costs"] == {"AUD": 19.55}
+    assert session["fees"][0]["session_fee_id"] == "**REDACTED**"
+    assert session["fees"][0]["total_due"] == 19.55
+    assert session["invoices"][0]["content_id"] == "**REDACTED**"
+    assert session["invoices"][0]["file_name"] == "**REDACTED**"

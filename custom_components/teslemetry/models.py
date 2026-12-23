@@ -31,6 +31,7 @@ from homeassistant.helpers.storage import Store
 from .const import CHARGE_ON_SOLAR_LOWER_LIMIT_DEFAULT, DOMAIN
 from .coordinator import (
     TeslemetryChargeOnSolarCoordinator,
+    TeslemetryChargingHistoryCoordinator,
     TeslemetryEnergyHistoryCoordinator,
     TeslemetryEnergySiteInfoCoordinator,
     TeslemetryEnergySiteLiveCoordinator,
@@ -58,6 +59,7 @@ class TeslemetryData:
     metadata_coordinator: TeslemetryMetadataCoordinator
     charge_on_solar_store: TeslemetryChargeOnSolarStore | None
     roadster: TeslemetryRoadsterData | None
+    charging_history_coordinator: TeslemetryChargingHistoryCoordinator | None = None
 
 
 @dataclass

@@ -13,6 +13,7 @@ from tesla_fleet_api.exceptions import (
 )
 from tesla_fleet_api.tesla import EnergySiteRouter
 from tesla_fleet_api.tesla.bluetooth import TeslaBluetooth
+from tesla_fleet_api.tesla.charging import ChargingSession
 from tesla_fleet_api.tesla.powerwall import (
     PowerwallAuthenticationError,
     PowerwallClient,
@@ -202,11 +203,64 @@ def insufficient_credits_issue_id(entry: TeslemetryConfigEntry) -> str:
     return f"{ISSUE_INSUFFICIENT_CREDITS}_{entry.entry_id}"
 
 
-async def handle_command(
+def serialize_charging_session(session: ChargingSession) -> dict[str, Any]:
+    """Convert a ChargingSession into a JSON-serializable dict."""
+    return {
+        "session_id": session.session_id,
+        "vin": session.vin,
+        "site_location_name": session.site_location_name,
+        "charge_start_date_time": (
+            session.charge_start_date_time.isoformat()
+            if session.charge_start_date_time is not None
+            else None
+        ),
+        "charge_stop_date_time": (
+            session.charge_stop_date_time.isoformat()
+            if session.charge_stop_date_time is not None
+            else None
+        ),
+        "unlatch_date_time": (
+            session.unlatch_date_time.isoformat()
+            if session.unlatch_date_time is not None
+            else None
+        ),
+        "country_code": session.country_code,
+        "billing_type": session.billing_type,
+        "energy": session.energy,
+        "costs": session.costs,
+        "fees": [
+            {
+                "session_fee_id": fee.session_fee_id,
+                "fee_type": fee.fee_type,
+                "currency_code": fee.currency_code,
+                "pricing_type": fee.pricing_type,
+                "uom": fee.uom,
+                "rate_base": fee.rate_base,
+                "usage_base": fee.usage_base,
+                "total_base": fee.total_base,
+                "total_due": fee.total_due,
+                "net_due": fee.net_due,
+                "is_paid": fee.is_paid,
+                "status": fee.status,
+            }
+            for fee in session.fees
+        ],
+        "invoices": [
+            {
+                "file_name": invoice.file_name,
+                "content_id": invoice.content_id,
+                "invoice_type": invoice.invoice_type,
+            }
+            for invoice in session.invoices
+        ],
+    }
+
+
+async def handle_command[_T](
     hass: HomeAssistant,
     entry: TeslemetryConfigEntry,
-    command: Awaitable[dict[str, Any]],
-) -> dict[str, Any]:
+    command: Awaitable[_T],
+) -> _T:
     """Handle a command."""
     try:
         result = await command
