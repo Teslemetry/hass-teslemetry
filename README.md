@@ -54,13 +54,15 @@ The template expects the sensor in kW, its default unit. If you changed the unit
 
 ## Diagnostic log shipping (opt-in)
 
-This build can ship this integration's debug logs to Teslemetry's ClickStack so
+This build can ship this integration's logs to Teslemetry's ClickStack so
 command/connection issues can be diagnosed without you pasting log files.
 
-- **Off by default.** It only ships while debug logging is enabled for the `teslemetry`
-  integration (Settings -> Devices & services -> Teslemetry -> ... -> Enable debug logging).
-  Turning debug logging off stops shipping immediately.
-- **Only three loggers are shipped**: `homeassistant.components.teslemetry`,
+- **Off by default.** Only the integration's **Share logs with Teslemetry** option
+  (Settings -> Devices & services -> Teslemetry -> Configure) turns shipping on and off.
+  Once on, it stays on after a Home Assistant restart.
+- **Debug logging does not start or stop shipping.** Home Assistant's debug logging for
+  the integration only changes how much is shipped.
+- **Only three loggers are shipped**: `custom_components.teslemetry`,
   `tesla_fleet_api`, and `teslemetry_stream`. No other integration or HA system log is
   ever read.
 - Shipping runs in the background, is capped in memory, and never blocks or breaks the
