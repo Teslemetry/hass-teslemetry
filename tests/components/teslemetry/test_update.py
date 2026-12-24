@@ -1,6 +1,7 @@
 """Test the Teslemetry update platform."""
 
 import copy
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -10,7 +11,7 @@ from teslemetry_stream import Signal
 
 from custom_components.teslemetry.update import INSTALLING
 from homeassistant.components.update import DOMAIN as UPDATE_DOMAIN, SERVICE_INSTALL
-from homeassistant.const import ATTR_ENTITY_ID, STATE_ON, Platform
+from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, Platform
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
 
@@ -275,15 +276,16 @@ async def test_update_streaming_restore(
     assert state.attributes["update_percentage"] == 42
 
 
+@pytest.mark.parametrize("installed_version", ["2026.26.1", "2026.32.1"])
 async def test_update_streaming_restore_completed_not_in_progress(
     hass: HomeAssistant,
     mock_vehicle_data: AsyncMock,
+    installed_version: str,
 ) -> None:
-    """Test a stored in-progress flag is dropped when installed == latest.
+    """Test a stored in-progress flag is dropped when the update is installed.
 
-    Reproduces a stuck "Installing" tile: the completion event never streamed
-    because the vehicle went offline mid-install, so the last state kept
-    in_progress with no percentage while the versions already matched.
+    Intent: issue 318. A stuck "Installing" tile must clear on restart, whether
+    the stored versions match or the stored latest version is the older one.
     """
 
     mock_vehicle_data.return_value = VEHICLE_DATA_ALT
@@ -297,7 +299,7 @@ async def test_update_streaming_restore_completed_not_in_progress(
                 attributes={
                     "in_progress": True,
                     "update_percentage": None,
-                    "installed_version": "2026.26.1",
+                    "installed_version": installed_version,
                     "latest_version": "2026.26.1",
                 },
             ),
@@ -355,6 +357,127 @@ async def test_update_streaming_completed_while_scheduled(
     state = hass.states.get("update.test_update")
     assert state.attributes["in_progress"] is False
     assert state.attributes["update_percentage"] is None
+
+
+@pytest.mark.parametrize(
+    "events",
+    [
+        pytest.param(
+            [{Signal.SOFTWARE_UPDATE_VERSION: " "}],
+            id="withdrawn",
+        ),
+        pytest.param(
+            [
+                {Signal.SOFTWARE_UPDATE_VERSION: " "},
+                {Signal.VERSION: "2026.32.1"},
+            ],
+            id="cleared_then_installed",
+        ),
+        pytest.param(
+            [
+                {Signal.VERSION: "2026.32.1"},
+                {Signal.SOFTWARE_UPDATE_VERSION: " "},
+            ],
+            id="installed_then_cleared",
+        ),
+        pytest.param(
+            [
+                {Signal.SOFTWARE_UPDATE_INSTALLATION_PERCENT_COMPLETE: 50},
+                {Signal.SOFTWARE_UPDATE_VERSION: " "},
+                {Signal.VERSION: "2026.32.1"},
+            ],
+            id="cleared_while_installing",
+        ),
+        pytest.param(
+            [
+                {Signal.SOFTWARE_UPDATE_VERSION: " "},
+                {Signal.SOFTWARE_UPDATE_SCHEDULED_START_TIME: 1735689600},
+                {Signal.VERSION: "2026.32.1"},
+            ],
+            id="schedule_repeated_after_clear",
+        ),
+    ],
+)
+async def test_update_streaming_pending_version_cleared(
+    hass: HomeAssistant,
+    mock_vehicle_data: AsyncMock,
+    mock_add_listener: AsyncMock,
+    events: list[dict[Signal, Any]],
+) -> None:
+    """Test progress ends once the vehicle clears the pending version.
+
+    Intent: issue 318, whichever order the events arrive in and after a reload.
+    """
+
+    mock_vehicle_data.return_value = VEHICLE_DATA_ALT
+    entry = await setup_platform(hass, [Platform.UPDATE])
+    vin = VEHICLE_DATA_ALT["response"]["vin"]
+
+    mock_add_listener.send(
+        {
+            "vin": vin,
+            "data": {
+                Signal.SOFTWARE_UPDATE_SCHEDULED_START_TIME: 1735689600,
+                Signal.SOFTWARE_UPDATE_VERSION: "2026.32.1",
+                Signal.VERSION: "2026.26.1",
+            },
+            "createdAt": "2026-08-25T10:45:17.537Z",
+        }
+    )
+    await hass.async_block_till_done()
+    state = hass.states.get("update.test_update")
+    assert state.attributes["in_progress"] is True
+
+    for data in events:
+        mock_add_listener.send(
+            {"vin": vin, "data": data, "createdAt": "2026-08-25T10:45:18.537Z"}
+        )
+        await hass.async_block_till_done()
+
+    state = hass.states.get("update.test_update")
+    assert state.state == STATE_OFF
+    assert state.attributes["in_progress"] is False
+    assert state.attributes["update_percentage"] is None
+    assert state.attributes["latest_version"] == state.attributes["installed_version"]
+
+    await reload_platform(hass, entry, [Platform.UPDATE])
+
+    state = hass.states.get("update.test_update")
+    assert state.state == STATE_OFF
+    assert state.attributes["in_progress"] is False
+
+
+async def test_update_streaming_cleared_before_installed_version_known(
+    hass: HomeAssistant,
+    mock_vehicle_data: AsyncMock,
+    mock_add_listener: AsyncMock,
+) -> None:
+    """Test a first connection to a vehicle with a leftover schedule is up to date.
+
+    Intent: issue 318. With nothing restored, the cleared pending version arrives
+    before any installed version.
+    """
+
+    mock_vehicle_data.return_value = VEHICLE_DATA_ALT
+    await setup_platform(hass, [Platform.UPDATE])
+
+    mock_add_listener.send(
+        {
+            "vin": VEHICLE_DATA_ALT["response"]["vin"],
+            "data": {
+                Signal.SOFTWARE_UPDATE_SCHEDULED_START_TIME: 1735689600,
+                Signal.SOFTWARE_UPDATE_VERSION: " ",
+                Signal.VERSION: "2026.32.1",
+            },
+            "createdAt": "2026-08-25T10:45:17.537Z",
+        }
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get("update.test_update")
+    assert state.state == STATE_OFF
+    assert state.attributes["in_progress"] is False
+    assert state.attributes["latest_version"] == "2026.32.1"
 
 
 @pytest.mark.parametrize(
