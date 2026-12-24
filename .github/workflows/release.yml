@@ -11,8 +11,6 @@ jobs:
   release:
     name: "Release"
     runs-on: "ubuntu-latest"
-    permissions:
-      contents: write
     # Secrets cannot be read in a step `if`, so expose each webhook through env.
     # A post whose webhook secret is unset is skipped instead of failing the run.
     env:
@@ -21,13 +19,13 @@ jobs:
     steps:
       - name: "Github Pre-releases To Discord nightly"
         if: github.event.release.prerelease && env.DISCORD_WEBHOOK_NIGHTLY != ''
-        uses: SethCohen/github-releases-to-discord@v1.20.0
+        uses: SethCohen/github-releases-to-discord@24d166886aee4646d448c8a389ff9e1ebcab3682 # v1.20.0
         with:
           webhook_url: ${{ env.DISCORD_WEBHOOK_NIGHTLY }}
           username: "Teslemetry nightly for HACS"
       - name: "Github Releases To Discord beta"
         if: ${{ !github.event.release.prerelease && env.DISCORD_WEBHOOK_BETA != '' }}
-        uses: SethCohen/github-releases-to-discord@v1.20.0
+        uses: SethCohen/github-releases-to-discord@24d166886aee4646d448c8a389ff9e1ebcab3682 # v1.20.0
         with:
           webhook_url: ${{ env.DISCORD_WEBHOOK_BETA }}
           username: "Teslemetry beta for HACS"
