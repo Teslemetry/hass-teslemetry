@@ -525,10 +525,9 @@ class TeslemetryEnergySiteLiveCoordinator(DataUpdateCoordinator[dict[str, Any]])
                 self._local_backoff_ticks = 1
                 self._local_failures = 0
                 self._on_gateway_not_found = None
-                # The gateway omits unmeasured AC-coupled solar, so its load can go
-                # negative; Tesla's cloud never reports a load below 0.
-                if (local_live.get("load_power") or 0) < 0:
-                    local_live = {**local_live, "load_power": 0}
+                # load_power can be negative: the gateway omits AC-coupled solar it
+                # does not measure. Flooring it would break the balance with solar,
+                # battery and grid.
                 self._local_live = local_live
                 if not self._local_reached:
                     self._local_reached = True

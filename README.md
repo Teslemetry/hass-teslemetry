@@ -24,6 +24,34 @@ Requires Home Assistant 2026.11 or later, which has the Home Assistant Marketpla
 
 **Checkout the full documentation at https://teslemetry.com/docs/home-assistant/features**
 
+## Negative load power
+
+On an energy site with a paired Powerwall, **Load power** is the value the Powerwall
+gateway reports on your own network. If the site also has solar the Powerwalls do not
+measure, such as a separate AC-coupled inverter, the gateway leaves that solar out. Load
+power is then lower than what your home really uses, and it goes negative when the
+unmeasured solar produces more than your home uses. Solar, battery and grid power still
+add up to load power.
+
+If something you send the value to needs it at 0 or above, such as PVOutput, use a
+template sensor in `configuration.yaml`. Replace `sensor.my_home_load_power` with your
+own load power sensor:
+
+```yaml
+template:
+  - sensor:
+      - name: "Load power at or above 0"
+        unique_id: load_power_at_or_above_0
+        device_class: power
+        state_class: measurement
+        unit_of_measurement: "kW"
+        availability: "{{ has_value('sensor.my_home_load_power') }}"
+        state: "{{ [states('sensor.my_home_load_power') | float, 0] | max }}"
+```
+
+The template expects the sensor in kW, its default unit. If you changed the unit, change
+`unit_of_measurement` to match.
+
 ## Diagnostic log shipping (opt-in)
 
 This build can ship this integration's debug logs to Teslemetry's ClickStack so
