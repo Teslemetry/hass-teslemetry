@@ -27,6 +27,7 @@ VEHICLE_REDACT = [
     "tokens",
     "backseat_token",
     "id_s",
+    "drive_state_active_route_destination",
     "drive_state_active_route_latitude",
     "drive_state_active_route_longitude",
     "drive_state_latitude",
@@ -40,12 +41,13 @@ VEHICLE_REDACT = [
     # Schedule lists are not flattened, so their entries keep plain keys
     "latitude",
     "longitude",
+    "name",
     # Bluetooth address of a paired vehicle
     "address",
 ]
 
 ENERGY_LIVE_REDACT = ["vin", "din"]
-ENERGY_INFO_REDACT = ["id", "installation_date", "din", "serial_number"]
+ENERGY_INFO_REDACT = ["id", "installation_date", "din", "serial_number", "site_name"]
 ENERGY_LOCAL_REDACT = [
     "din",
     "vin",

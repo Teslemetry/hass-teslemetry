@@ -59,6 +59,30 @@ async def test_diagnostics(
     assert diag == snapshot
 
 
+@pytest.mark.usefixtures("mock_legacy")
+async def test_diagnostics_names_redacted(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+) -> None:
+    """Test names that can identify a place are redacted like coordinates.
+
+    Diagnostics files are attached to public issues, and owners name
+    destinations, schedules, and energy sites after people and addresses.
+    """
+    entry = await setup_platform(hass, [])
+
+    diag = await get_diagnostics_for_config_entry(hass, hass_client, entry)
+
+    vehicle = diag["vehicles"][0]["data"]
+    assert vehicle["drive_state_active_route_destination"] == "**REDACTED**"
+    for key in (
+        "charge_schedule_data_charge_schedules",
+        "preconditioning_schedule_data_precondition_schedules",
+    ):
+        assert [schedule["name"] for schedule in vehicle[key]] == ["**REDACTED**"]
+    assert diag["energysites"][0]["info"]["site_name"] == "**REDACTED**"
+
+
 async def test_diagnostics_streaming_vehicle(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
