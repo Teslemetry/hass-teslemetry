@@ -91,6 +91,9 @@ CHARGE_ON_SOLAR_INTERVAL = timedelta(minutes=20)
 # live document every 5s and the slower-changing config.json every 30s.
 ENERGY_LIVE_INTERVAL = timedelta(seconds=5)
 ENERGY_LIVE_LOCAL_MAX_BACKOFF = timedelta(minutes=1)
+# The cloud counts solar the gateway does not measure, so falling back to it on a
+# brief gateway outage would jump solar_power and back.
+ENERGY_LIVE_LOCAL_HOLD = timedelta(minutes=1)
 # Wait for consecutive failed local polls before raising gateway_not_found so a
 # brief startup miss does not surface a repair.
 ENERGY_LIVE_LOCAL_FAILURE_THRESHOLD = 3
@@ -439,6 +442,7 @@ class TeslemetryEnergySiteLiveCoordinator(DataUpdateCoordinator[dict[str, Any]])
         # Kept un-indexed as the merge base, since _index_wall_connectors mutates.
         self._cloud_live = deepcopy(data)
         self._local_live: dict[str, Any] | None = None
+        self._local_live_age_ticks = 0
         self._local_poll_in_progress = False
         self._local_backoff_ticks = 1
         self._local_ticks_to_skip = 0
@@ -481,9 +485,23 @@ class TeslemetryEnergySiteLiveCoordinator(DataUpdateCoordinator[dict[str, Any]])
     ) -> None:
         """Read the LAN gateway and publish the merged view.
 
-        A failed read falls back to the cloud values and doubles the gap between
-        reads up to ENERGY_LIVE_LOCAL_MAX_BACKOFF.
+        A failed read keeps the last local reading for ENERGY_LIVE_LOCAL_HOLD, then
+        falls back to the cloud values. Each failure doubles the gap between reads up
+        to ENERGY_LIVE_LOCAL_MAX_BACKOFF, capped during the hold so that a read is
+        due one tick before it ends.
         """
+        hold_ticks = ENERGY_LIVE_LOCAL_HOLD // ENERGY_LIVE_INTERVAL
+        # Aged ahead of the returns below, so a slow read or a skipped tick cannot
+        # extend the hold.
+        if self._local_live is not None:
+            self._local_live_age_ticks += 1
+            if self._local_live_age_ticks >= hold_ticks:
+                self._local_live = None
+                LOGGER.info(
+                    "No recent local live reading for %s, using cloud values",
+                    self.api.energy_site_id,
+                )
+                self._async_publish_merged()
         # live_status is several sequential reads and can outrun the interval.
         if self._local_poll_in_progress:
             return
@@ -497,10 +515,9 @@ class TeslemetryEnergySiteLiveCoordinator(DataUpdateCoordinator[dict[str, Any]])
                 await verify_gateway()
                 local_live = (await local.live_status())["response"]
             except PowerwallError as e:
-                self._local_live = None
                 LOGGER.log(
                     logging.DEBUG if self._local_backoff_ticks > 1 else logging.WARNING,
-                    "Local live poll for %s failed, using cloud values: %s",
+                    "Local live poll for %s failed: %s",
                     self.api.energy_site_id,
                     e,
                 )
@@ -509,6 +526,11 @@ class TeslemetryEnergySiteLiveCoordinator(DataUpdateCoordinator[dict[str, Any]])
                     ENERGY_LIVE_LOCAL_MAX_BACKOFF // ENERGY_LIVE_INTERVAL,
                 )
                 self._local_ticks_to_skip = self._local_backoff_ticks - 1
+                ticks_to_last_read = hold_ticks - 1 - self._local_live_age_ticks
+                if self._local_live is not None and ticks_to_last_read > 0:
+                    self._local_ticks_to_skip = min(
+                        self._local_ticks_to_skip, ticks_to_last_read - 1
+                    )
                 if self._on_gateway_not_found is not None and not isinstance(
                     e, (PowerwallRateLimitError, GatewayMismatchError)
                 ):
@@ -529,6 +551,7 @@ class TeslemetryEnergySiteLiveCoordinator(DataUpdateCoordinator[dict[str, Any]])
                 # does not measure. Flooring it would break the balance with solar,
                 # battery and grid.
                 self._local_live = local_live
+                self._local_live_age_ticks = 0
                 if not self._local_reached:
                     self._local_reached = True
                     ir.async_delete_issue(
@@ -538,11 +561,15 @@ class TeslemetryEnergySiteLiveCoordinator(DataUpdateCoordinator[dict[str, Any]])
                             self.config_entry.entry_id, self.api.energy_site_id
                         ),
                     )
-            self.data = self._merged()
-            # Not async_set_updated_data: availability stays with the stream.
-            self.async_update_listeners()
+                self._async_publish_merged()
         finally:
             self._local_poll_in_progress = False
+
+    @callback
+    def _async_publish_merged(self) -> None:
+        self.data = self._merged()
+        # Not async_set_updated_data: availability stays with the stream.
+        self.async_update_listeners()
 
     def _merged(self) -> dict[str, Any]:
         """Overlay the cached local snapshot onto the cached cloud snapshot."""
