@@ -62,6 +62,20 @@ def mock_site_info_multi_season(mock_site_info) -> Generator[AsyncMock]:
 
 
 @pytest.fixture
+def mock_site_info_multi_season_time_zone(
+    request: pytest.FixtureRequest, mock_site_info
+) -> Generator[AsyncMock]:
+    """Mock site_info with multi-season tariff data in the requested timezone."""
+    site_info = deepcopy(SITE_INFO_MULTI_SEASON)
+    site_info["response"]["installation_time_zone"] = request.param
+    with patch(
+        "tesla_fleet_api.tesla.energysite.EnergySite.site_info",
+        side_effect=lambda: deepcopy(site_info),
+    ) as mock:
+        yield mock
+
+
+@pytest.fixture
 def mock_site_info_no_tariff(mock_site_info) -> Generator[AsyncMock]:
     """Mock Teslemetry Energy site_info with no tariff data."""
     site_info_no_tariff = deepcopy(SITE_INFO_WEEK_CROSSING)
@@ -628,6 +642,97 @@ async def test_calendar_turns_on_after_gap(
         assert state
         assert state.state == expected_state
         assert state.attributes["start_time"] == expected_start
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    (
+        "mock_site_info_multi_season_time_zone",
+        "ha_time_zone",
+        "midnight",
+        "midnight_in_ha",
+        "old_event",
+        "new_event",
+    ),
+    [
+        pytest.param(
+            "Australia/Brisbane",
+            "US/Pacific",
+            "2026-10-01T00:00:00+10:00",
+            "2026-09-30 07:00:00",
+            ("2026-09-30T21:00:00+10:00", "Off peak: 0.20/kWh"),
+            ("2026-10-01T17:00:00+10:00", "Off peak: 0.12/kWh"),
+            id="brisbane_summer_to_winter",
+        ),
+        pytest.param(
+            "America/New_York",
+            "Australia/Brisbane",
+            "2026-04-01T00:00:00-04:00",
+            "2026-04-01 14:00:00",
+            ("2026-03-31T20:00:00-04:00", "Off peak: 0.12/kWh"),
+            ("2026-04-01T16:00:00-04:00", "Off peak: 0.20/kWh"),
+            id="new_york_winter_to_summer",
+        ),
+    ],
+    indirect=["mock_site_info_multi_season_time_zone"],
+)
+async def test_calendar_season_change_while_running(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_legacy: AsyncMock,
+    mock_site_info_multi_season_time_zone: AsyncMock,
+    ha_time_zone: str,
+    midnight: str,
+    midnight_in_ha: str,
+    old_event: tuple[str, str],
+    new_event: tuple[str, str],
+) -> None:
+    """Test the state and event list change season at the site's midnight.
+
+    Guards the bug where a running calendar and its event list kept the old
+    season's overnight price until that period ended the next afternoon.
+    """
+    await hass.config.async_set_time_zone(ha_time_zone)
+    season_change = datetime.fromisoformat(midnight)
+    old_start, old_message = old_event
+    new_end, new_message = new_event
+    freezer.move_to(season_change - timedelta(minutes=1))
+
+    await setup_platform(hass, [Platform.CALENDAR])
+
+    state = hass.states.get(ENTITY_BUY)
+    assert state
+    assert state.state == "on"
+    assert state.attributes["message"] == old_message
+
+    freezer.move_to(season_change)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_BUY)
+    assert state
+    assert state.state == "on"
+    assert state.attributes["message"] == new_message
+    assert state.attributes["start_time"] == midnight_in_ha
+
+    result = await hass.services.async_call(
+        CALENDAR_DOMAIN,
+        CalendarService.GET_EVENTS,
+        {
+            ATTR_ENTITY_ID: [ENTITY_BUY],
+            CalendarServiceArgument.START_DATE_TIME: season_change - timedelta(hours=1),
+            CalendarServiceArgument.END_DATE_TIME: season_change + timedelta(hours=1),
+        },
+        blocking=True,
+        return_response=True,
+    )
+    assert [
+        (event["start"], event["end"], event["summary"])
+        for event in result[ENTITY_BUY]["events"]
+    ] == [
+        (old_start, midnight, old_message),
+        (midnight, new_end, new_message),
+    ]
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
