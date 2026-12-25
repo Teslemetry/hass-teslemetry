@@ -140,23 +140,19 @@ class TeslemetryTariffSchedule(TeslemetryEnergyInfoEntity, CalendarEntity):
         """Return the active tariff event, or the next upcoming one."""
         now = dt_util.now(self._time_zone)
 
-        if season_name := self._get_current_season(now):
-            # Yesterday's instances cover the periods that cross midnight
-            for base_day in (now, now - timedelta(days=1)):
-                for event in self._get_day_events(season_name, base_day):
-                    if event.start <= now < event.end:
-                        return event
+        # Yesterday's instances cover the periods that cross midnight
+        for base_day in (now, now - timedelta(days=1)):
+            for event in self._get_day_events(base_day):
+                if event.start <= now < event.end:
+                    return event
 
         # The calendar entity only schedules its next state change from an event,
         # so a gap in the tariff has to expose the period that ends it. Seasons
         # recur yearly, so a year ahead reaches every period.
         for days in range(367):
-            base_day = now + timedelta(days=days)
-            if not (season_name := self._get_current_season(base_day)):
-                continue
             upcoming = [
                 event
-                for event in self._get_day_events(season_name, base_day)
+                for event in self._get_day_events(now + timedelta(days=days))
                 if event.start > now
             ]
             if upcoming:
@@ -183,34 +179,52 @@ class TeslemetryTariffSchedule(TeslemetryEnergyInfoEntity, CalendarEntity):
             hour=0, minute=0, second=0, microsecond=0
         ) - timedelta(days=1)
         while current_day < end_date:
-            if season_name := self._get_current_season(current_day):
-                events.extend(
-                    event
-                    for event in self._get_day_events(season_name, current_day)
-                    if event.start < end_date and event.end > start_date
-                )
+            events.extend(
+                event
+                for event in self._get_day_events(current_day)
+                if event.start < end_date and event.end > start_date
+            )
             current_day += timedelta(days=1)
 
         events.sort(key=lambda x: x.start)
         return events
 
-    def _get_day_events(
-        self, season_name: str, base_day: datetime
-    ) -> Iterator[CalendarEvent]:
-        """Yield the season's tariff periods that start on the given day."""
+    def _get_day_events(self, base_day: datetime) -> Iterator[CalendarEvent]:
+        """Yield the tariff periods that start on the given day.
+
+        A period that crosses midnight into another season ends at that midnight,
+        where the new season's own overnight period starts.
+        """
+        if not (season_name := self._get_current_season(base_day)):
+            return
+
+        yesterday = base_day - timedelta(days=1)
+        tomorrow = base_day + timedelta(days=1)
+        starts_season = self._get_current_season(yesterday) != season_name
+        ends_season = self._get_current_season(tomorrow) != season_name
+
         # Time of use (TOU) periods define the tariff schedule within a season
         tou_periods = self.seasons[season_name].get("tou_periods", {})
         for period_name, period_group in tou_periods.items():
             for period_def in period_group.get("periods", []):
-                if (times := _parse_period_times(period_def, base_day)) is None:
-                    continue
-                yield _build_event(
-                    self.key_base,
-                    season_name,
-                    period_name,
-                    self._get_price_for_period(season_name, period_name),
-                    *times,
-                )
+                for day in (yesterday, base_day) if starts_season else (base_day,):
+                    if (times := _parse_period_times(period_def, day)) is None:
+                        continue
+                    start, end = times
+                    if starts_season:
+                        start = max(start, _period_datetime(base_day, 0, 0))
+                    if ends_season:
+                        end = min(end, _period_datetime(tomorrow, 0, 0))
+                    if start >= end:
+                        continue
+                    yield _build_event(
+                        self.key_base,
+                        season_name,
+                        period_name,
+                        self._get_price_for_period(season_name, period_name),
+                        start,
+                        end,
+                    )
 
     def _get_current_season(self, date_to_check: datetime) -> str | None:
         """Determine the active season for a given date."""
