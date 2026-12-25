@@ -4,6 +4,7 @@ from collections.abc import Awaitable
 from enum import StrEnum
 from functools import partial
 import logging
+import re
 from typing import Any
 
 import probatio
@@ -40,6 +41,23 @@ from .helpers import (
     serialize_charging_session,
 )
 from .models import TeslemetryConfigEntry, TeslemetryEnergyData, TeslemetryVehicleData
+
+
+def _pin(value: Any) -> str:
+    """Validate a four-digit PIN and return it as text.
+
+    YAML reads an unquoted 0123 as the number 83, so a number below 1000 has
+    lost the PIN that was typed and is refused rather than padded.
+    """
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{4}", value):
+        return value
+    # The number selector returns whole numbers as floats.
+    if isinstance(value, (int, float)) and value in range(1000, 10000):
+        return str(int(value))
+    raise probatio.Invalid(
+        "The PIN must be four digits; write a PIN that starts with 0 in quotes, "
+        'such as "0123"'
+    )
 
 
 class TeslemetryService(StrEnum):
@@ -470,9 +488,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
             {
                 probatio.Required(CONF_DEVICE_ID): cv.string,
                 probatio.Required(TeslemetryServiceArgument.ENABLE): cv.boolean,
-                probatio.Required(TeslemetryServiceArgument.PIN): probatio.All(
-                    cv.positive_int, probatio.Range(min=1000, max=9999)
-                ),
+                probatio.Required(TeslemetryServiceArgument.PIN): _pin,
             }
         ),
     )
@@ -508,9 +524,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
             {
                 probatio.Required(CONF_DEVICE_ID): cv.string,
                 probatio.Required(TeslemetryServiceArgument.ENABLE): cv.boolean,
-                probatio.Required(TeslemetryServiceArgument.PIN): probatio.All(
-                    cv.positive_int, probatio.Range(min=1000, max=9999)
-                ),
+                probatio.Required(TeslemetryServiceArgument.PIN): _pin,
             }
         ),
     )

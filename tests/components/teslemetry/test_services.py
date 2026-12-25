@@ -1,5 +1,6 @@
 """Test the Teslemetry services."""
 
+from collections.abc import Callable
 from copy import deepcopy
 from datetime import UTC, datetime, time
 from typing import Any
@@ -46,9 +47,10 @@ from homeassistant.helpers import (
     entity_registry as er,
     issue_registry as ir,
 )
+from homeassistant.util.yaml import parse_yaml
 
 from . import mock_config_entry, setup_platform
-from .const import COMMAND_ERROR, COMMAND_OK, METADATA, SITE_INFO
+from .const import COMMAND_ERROR, COMMAND_OK, METADATA, SITE_INFO, VIN
 
 lat = -27.9699373
 lon = 153.3726526
@@ -845,6 +847,144 @@ async def test_battery_services_cloud(
         )
     mock_method.assert_awaited_once_with(*expected_args)
     mock_local.assert_not_called()
+
+
+PIN_SERVICES = [
+    pytest.param(
+        TeslemetryService.VALET_MODE,
+        True,
+        "set_valet_mode",
+        lambda pin: {"on": True, "password": pin},
+        id="valet_mode_on",
+    ),
+    pytest.param(
+        TeslemetryService.VALET_MODE,
+        False,
+        "set_valet_mode",
+        lambda pin: {"on": False, "password": pin},
+        id="valet_mode_off",
+    ),
+    pytest.param(
+        TeslemetryService.SPEED_LIMIT,
+        True,
+        "speed_limit_activate",
+        lambda pin: {"pin": pin},
+        id="speed_limit_on",
+    ),
+    pytest.param(
+        TeslemetryService.SPEED_LIMIT,
+        False,
+        "speed_limit_deactivate",
+        lambda pin: {"pin": pin},
+        id="speed_limit_off",
+    ),
+]
+
+
+@pytest.mark.parametrize(("service", "enable", "command", "body"), PIN_SERVICES)
+@pytest.mark.parametrize(
+    ("pin", "sent"),
+    [
+        pytest.param("0123", "0123", id="leading_zero"),
+        pytest.param("0000", "0000", id="all_zeros"),
+        pytest.param("1234", "1234", id="text"),
+        pytest.param(1000, "1000", id="lowest_number"),
+        pytest.param(9999, "9999", id="highest_number"),
+        pytest.param(1234.0, "1234", id="number_selector_float"),
+    ],
+)
+async def test_pin_reaches_command(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_request: AsyncMock,
+    service: TeslemetryService,
+    enable: bool,
+    command: str,
+    body: Callable[[str], dict[str, Any]],
+    pin: str | float,
+    sent: str,
+) -> None:
+    """Every four-digit PIN, one starting with 0 included, is sent as typed.
+
+    Bug: PINs starting with 0 were refused. Numbers in existing automations
+    must keep working.
+    """
+    entry = await setup_platform(hass)
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, VIN), entry.entry_id
+    )
+    assert device
+    mock_request.reset_mock()
+
+    await hass.services.async_call(
+        DOMAIN,
+        service,
+        {
+            CONF_DEVICE_ID: device.id,
+            TeslemetryServiceArgument.ENABLE: enable,
+            TeslemetryServiceArgument.PIN: pin,
+        },
+        blocking=True,
+    )
+
+    requests = [
+        call.kwargs["json"]
+        for call in mock_request.call_args_list
+        if call.args[1] == f"api/1/vehicles/{VIN}/command/{command}"
+    ]
+    assert requests == [body(sent)]
+
+
+@pytest.mark.parametrize(
+    "service", [TeslemetryService.VALET_MODE, TeslemetryService.SPEED_LIMIT]
+)
+@pytest.mark.parametrize(
+    "pin_yaml",
+    [
+        pytest.param("0123", id="unquoted_leading_zero"),
+        pytest.param("999", id="short_number"),
+        pytest.param("10000", id="long_number"),
+        pytest.param("1234.5", id="fraction"),
+        pytest.param("true", id="boolean"),
+        pytest.param("'123'", id="short_text"),
+        pytest.param("'01234'", id="long_text"),
+        pytest.param("'12a4'", id="letter"),
+        pytest.param("'١٢٣٤'", id="non_ascii_digits"),
+    ],
+)
+async def test_invalid_pin_refused(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_request: AsyncMock,
+    service: TeslemetryService,
+    pin_yaml: str,
+) -> None:
+    """A PIN that is not four digits is refused, naming the quotes YAML needs.
+
+    YAML reads an unquoted 0123 as the number 83, so the typed PIN is lost.
+    """
+    entry = await setup_platform(hass)
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, VIN), entry.entry_id
+    )
+    assert device
+    mock_request.reset_mock()
+
+    with pytest.raises(probatio.Invalid, match='in quotes, such as "0123"'):
+        await hass.services.async_call(
+            DOMAIN,
+            service,
+            {
+                CONF_DEVICE_ID: device.id,
+                TeslemetryServiceArgument.ENABLE: True,
+                TeslemetryServiceArgument.PIN: parse_yaml(pin_yaml),
+            },
+            blocking=True,
+        )
+
+    assert not [
+        call for call in mock_request.call_args_list if "/command/" in call.args[1]
+    ]
 
 
 @pytest.mark.parametrize(
