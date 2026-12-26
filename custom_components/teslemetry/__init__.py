@@ -1092,15 +1092,19 @@ def hacs_migrate_subentry_entities(
 ) -> None:
     """Reparent legacy config-subentry entities and devices onto the main entry.
 
-    HACS-only standing migration (see AGENTS.md for its scope and retirement).
-    Installs that ran the old entity-parenting layout own every vehicle and
-    energy entity and device under a generated config subentry; the current
-    model keeps cloud entities and devices on the main entry and uses subentries
-    only as optional local-control holders. Move every registry record still
-    bound to one of this entry's subentries back onto the main entry, except a
-    paired energy site's battery unit devices and their entities, leaving
-    unique IDs, entity IDs, and the subentry objects and their pairing
-    credentials untouched. Idempotent.
+    HACS-only standing migration for any install that ever ran the old
+    entity-parenting subentry layout (v5.2.0, v5.3.0, v6.0.0, v6.0.1). Retire
+    it, with its call and tests, only with evidence that no such install can
+    still upgrade directly. It must run before any inventory or subentry
+    cleanup.
+
+    Those installs own every vehicle and energy entity and device under a
+    generated config subentry; the current model keeps cloud entities and devices
+    on the main entry and uses subentries only as optional local-control holders.
+    Move every registry record still bound to one of this entry's subentries back
+    onto the main entry, except a paired energy site's battery unit devices and
+    their entities, leaving unique IDs, entity IDs, and the subentry objects and
+    their pairing credentials untouched. Idempotent.
     """
     subentry_ids = set(entry.subentries)
     if not subentry_ids:
@@ -1190,7 +1194,7 @@ def hacs_remove_empty_holder_subentries(
     it carries no pairing credentials and owns no registry record, leaving every
     configured holder and its credentials in place. Must run after
     hacs_migrate_subentry_entities, which reparents any record a holder still
-    owned. Idempotent.
+    owned. Retire with hacs_migrate_subentry_entities. Idempotent.
     """
     subentries = entry.subentries
     if not subentries:
@@ -1232,8 +1236,11 @@ def hacs_remove_empty_holder_subentries(
 
 
 def beta_migration_fix(hass: HomeAssistant, entry: TeslemetryConfigEntry) -> None:
-    """Fix beta migration issues."""
-    # This is needed to migrate beta users to the new OAuth credential system.
+    """Backfill auth_implementation for early beta installs (HACS-only).
+
+    Those entries predate the OAuth2 credential system. No test sets up such
+    an entry, so a dropped call would ship unnoticed.
+    """
     if "auth_implementation" not in entry.data:
         hass.config_entries.async_update_entry(
             entry,
@@ -1244,7 +1251,7 @@ def beta_migration_fix(hass: HomeAssistant, entry: TeslemetryConfigEntry) -> Non
 def _async_setup_option_reload(
     hass: HomeAssistant, entry: TeslemetryConfigEntry, ship_logs: bool
 ) -> None:
-    """Reload only when the ClickStack log-shipping option actually changes.
+    """Reload only when the ClickStack log-shipping option changes (HACS-only).
 
     An entry update fires for any change (a token refresh, a subentry add or
     remove); reloading on every one stacks redundant reloads. Only a change to
@@ -1314,6 +1321,11 @@ def _setup_local_energy_coordinators(
     )
 
 
+# HACS stable-core compat, the boolean config entry returns shim: this,
+# async_unload_entry and async_migrate_entry return bool, and unload calls
+# async_unload_platforms, never async_unload_platforms_or_raise. TEMPORARY:
+# retire once the floor lets async_setup_entry return None and has
+# async_unload_platforms_or_raise.
 async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -> bool:
     """Set up Teslemetry config."""
 
@@ -1329,7 +1341,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -
     hacs_migrate_subentry_entities(hass, entry)
 
     # Drop unpaired auto-created holders older builds left behind, strictly after
-    # reparenting so a holder that still owned records is never removed.
+    # reparenting, which empties the holders that still owned records.
     hacs_remove_empty_holder_subentries(hass, entry)
 
     # Opt-in ClickStack log shipping (HACS-only). The uid is already known
@@ -2158,7 +2170,8 @@ def async_setup_energy_device(
         if (part_name := component.get("part_name")) and part_name != "Unknown":
             models.add(part_name)
     # HACS stable-core compat: DeviceInfo is a TypedDict in the pinned core
-    # release, so its fields are set by key, never as attributes.
+    # release, so its fields are set by key, never as attributes. TEMPORARY:
+    # retire once the floor's device registry has async_get_or_create_device.
     if models:
         energysite.device["model"] = ", ".join(sorted(models))  # HACS compat
 
@@ -2167,6 +2180,7 @@ def async_setup_energy_device(
 
     # HACS stable-core compat: the pinned core release has no
     # async_get_or_create_device, so the device info is passed as keywords.
+    # TEMPORARY: retire once it does.
     device_registry.async_get_or_create(  # HACS compat
         config_entry_id=entry.entry_id, **energysite.device
     )

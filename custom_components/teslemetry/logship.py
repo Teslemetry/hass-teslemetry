@@ -162,7 +162,12 @@ class TeslemetryLogShipper:
         self._logger_names: tuple[str, ...] = ()
 
     def is_shipping_authorized(self) -> bool:
-        """Return whether the durable opt-in currently permits shipping."""
+        """Return whether the durable opt-in currently permits shipping.
+
+        The option alone authorizes it. Do not tie this to the live DEBUG log
+        level: that drops shipping on restart whenever the user's debug-logging
+        choice is not persistent.
+        """
         return self._force_count > 0
 
     async def async_acquire(self, *, force: bool = False) -> None:
@@ -184,7 +189,8 @@ class TeslemetryLogShipper:
             # The integration logs through its package name, which is
             # custom_components.teslemetry in the HACS build. A library the
             # build vendors logs under that name already, and a handler on
-            # both loggers would ship each of its records twice.
+            # both loggers would ship each of its records twice. Take the name
+            # from LOGGER, never a hardcoded string.
             self._logger_names = (
                 LOGGER.name,
                 *(

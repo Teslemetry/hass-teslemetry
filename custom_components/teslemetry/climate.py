@@ -153,7 +153,9 @@ class TeslemetryCabinClimateEntity(TeslemetryRootEntity, ClimateEntity):
     api: Vehicle | VehicleRouter
     _attr_precision = PRECISION_HALVES
     # HACS stable-core compat: the _attr_native_* climate attributes are not in
-    # the pinned core base, which only has _attr_temperature_unit.
+    # the pinned core base, so this class sets _attr_temperature_unit,
+    # _attr_current_temperature and _attr_target_temperature. TEMPORARY: retire
+    # once the floor's ClimateEntity has _attr_native_temperature_unit.
     _attr_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_hvac_modes = [HVACMode.HEAT_COOL, HVACMode.OFF]
 
@@ -666,7 +668,9 @@ class TeslemetryCabinOverheatProtectionEntity(TeslemetryRootEntity, ClimateEntit
     _attr_min_temp = 30
     _attr_max_temp = 40
     # HACS stable-core compat: the _attr_native_* climate attributes are not in
-    # the pinned core base, which only has _attr_temperature_unit.
+    # the pinned core base, so this class sets _attr_temperature_unit,
+    # _attr_current_temperature and _attr_target_temperature. TEMPORARY: retire
+    # once the floor's ClimateEntity has _attr_native_temperature_unit.
     _attr_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_hvac_modes = list(COP_MODES.values())
     _attr_entity_registry_enabled_default = False

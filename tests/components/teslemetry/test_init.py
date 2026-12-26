@@ -171,7 +171,9 @@ from .const import (
     VIN,
 )
 
-# The floor core release links issues only to config entries, not subentries.
+# The floor core release links issues only to config entries, not subentries, so
+# the subentry-link assertions are skipped there. HACS-only, TEMPORARY: retire
+# once the floor accepts config_subentry_id on async_create_issue.
 CORE_LINKS_ISSUES_TO_SUBENTRIES = hacs_issue_registry._CORE_HAS_SUBENTRY_ISSUES
 
 LIVE_STATUS_ENTITY_ID = "sensor.energy_site_battery_power"
