@@ -881,6 +881,90 @@ PIN_SERVICES = [
 ]
 
 
+@pytest.mark.parametrize(
+    ("order", "sent"),
+    [
+        pytest.param({}, 1, id="omitted"),
+        pytest.param({TeslemetryServiceArgument.ORDER: 0}, 1, id="unknown"),
+        pytest.param({TeslemetryServiceArgument.ORDER: 1}, 1, id="replace"),
+        pytest.param({TeslemetryServiceArgument.ORDER: 2}, 2, id="next_stop"),
+        pytest.param({TeslemetryServiceArgument.ORDER: 3.0}, 3, id="last_stop_float"),
+    ],
+)
+async def test_navigation_order_reaches_command(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_request: AsyncMock,
+    order: dict[str, float],
+    sent: int,
+) -> None:
+    """Order numbers in existing automations keep their Fleet API meaning.
+
+    Bug: tesla-fleet-api 2 refuses the numbers. The Fleet API takes 1 to replace
+    the trip, 2 for its next stop and 3 for its last.
+    """
+    entry = await setup_platform(hass)
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, VIN), entry.entry_id
+    )
+    assert device
+    mock_request.reset_mock()
+
+    await hass.services.async_call(
+        DOMAIN,
+        TeslemetryService.NAVIGATION_GPS_REQUEST,
+        {
+            CONF_DEVICE_ID: device.id,
+            TeslemetryServiceArgument.GPS: {CONF_LATITUDE: lat, CONF_LONGITUDE: lon},
+            **order,
+        },
+        blocking=True,
+    )
+
+    requests = [
+        call.kwargs["json"]
+        for call in mock_request.call_args_list
+        if call.args[1] == f"api/1/vehicles/{VIN}/command/navigation_gps_request"
+    ]
+    assert requests == [{"lat": lat, "lon": lon, "order": sent}]
+
+
+async def test_unknown_navigation_order_refused(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_request: AsyncMock,
+) -> None:
+    """An order the API does not have is refused as invalid input, sending nothing.
+
+    Bug: tesla-fleet-api 2 has no order to convert such a number to.
+    """
+    entry = await setup_platform(hass)
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, VIN), entry.entry_id
+    )
+    assert device
+    mock_request.reset_mock()
+
+    with pytest.raises(probatio.Invalid, match="order"):
+        await hass.services.async_call(
+            DOMAIN,
+            TeslemetryService.NAVIGATION_GPS_REQUEST,
+            {
+                CONF_DEVICE_ID: device.id,
+                TeslemetryServiceArgument.GPS: {
+                    CONF_LATITUDE: lat,
+                    CONF_LONGITUDE: lon,
+                },
+                TeslemetryServiceArgument.ORDER: 4,
+            },
+            blocking=True,
+        )
+
+    assert not [
+        call for call in mock_request.call_args_list if "/command/" in call.args[1]
+    ]
+
+
 @pytest.mark.parametrize(("service", "enable", "command", "body"), PIN_SERVICES)
 @pytest.mark.parametrize(
     ("pin", "sent"),
