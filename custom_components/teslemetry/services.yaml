@@ -17,6 +17,9 @@ navigation_gps_request:
       default: 1
       selector:
         number:
+          min: 0
+          max: 3
+          mode: box
 
 time_of_use:
   fields:
