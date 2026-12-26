@@ -1141,6 +1141,8 @@ def _site_info_with_version(version: str | None) -> dict[str, Any]:
     [
         pytest.param("27.1.9 abcdef12", [PAIRED_SITE], 1, 0, id="before_27_2_local"),
         pytest.param("27.1.9 abcdef12", [], 0, 1, id="before_27_2_cloud"),
+        # Issue #445: a suffixed version was read as unknown and sent to the cloud.
+        pytest.param("26.34.3-mp 02dffdf7", [PAIRED_SITE], 1, 0, id="suffix_local"),
         pytest.param("27.2.0 ce38fd36", [PAIRED_SITE], 0, 1, id="27_2_local"),
         pytest.param("27.2.0 ce38fd36", [], 0, 1, id="27_2_cloud"),
         pytest.param(None, [PAIRED_SITE], 0, 1, id="unknown_local"),
