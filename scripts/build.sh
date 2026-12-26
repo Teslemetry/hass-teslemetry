@@ -4,6 +4,9 @@
 # tesla_fleet_api vendored (scripts/vendor.py). Run inside the test venv, which
 # has the hacs.json floor release of Home Assistant installed.
 #
+# The source manifest carries version 0.0.0, because Home Assistant requires a
+# version of a custom integration; only the zip gets the release version.
+#
 # Usage: scripts/build.sh <version> <output zip>
 
 set -euo pipefail
