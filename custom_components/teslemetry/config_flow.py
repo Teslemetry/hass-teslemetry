@@ -481,7 +481,8 @@ class VehicleSubentryFlowHandler(ConfigSubentryFlow):
 def _energy_site_name(energy_data: TeslemetryEnergyData) -> str | None:
     """Return the name of an energy site, if it has one."""
     # HACS stable-core compat: DeviceInfo is a TypedDict in the pinned core
-    # release, so its fields are read by key, never as attributes.
+    # release, so its fields are read by key, never as attributes. TEMPORARY:
+    # retire once the floor's device registry has async_get_or_create_device.
     name = energy_data.device.get("name")
     return name if isinstance(name, str) else None
 
