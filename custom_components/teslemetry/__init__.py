@@ -1096,14 +1096,15 @@ def hacs_migrate_subentry_entities(
     entity-parenting subentry layout (v5.2.0, v5.3.0, v6.0.0, v6.0.1). Retire
     it, with its call and tests, only with evidence that no such install can
     still upgrade directly. It must run before any inventory or subentry
-    cleanup. Those installs own every vehicle and
-    energy entity and device under a generated config subentry; the current
-    model keeps cloud entities and devices on the main entry and uses subentries
-    only as optional local-control holders. Move every registry record still
-    bound to one of this entry's subentries back onto the main entry, except a
-    paired energy site's battery unit devices and their entities, leaving
-    unique IDs, entity IDs, and the subentry objects and their pairing
-    credentials untouched. Idempotent.
+    cleanup.
+
+    Those installs own every vehicle and energy entity and device under a
+    generated config subentry; the current model keeps cloud entities and devices
+    on the main entry and uses subentries only as optional local-control holders.
+    Move every registry record still bound to one of this entry's subentries back
+    onto the main entry, except a paired energy site's battery unit devices and
+    their entities, leaving unique IDs, entity IDs, and the subentry objects and
+    their pairing credentials untouched. Idempotent.
     """
     subentry_ids = set(entry.subentries)
     if not subentry_ids:
