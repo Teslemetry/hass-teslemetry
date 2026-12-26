@@ -8,7 +8,7 @@ import re
 from typing import Any
 
 import probatio
-from tesla_fleet_api.const import Scope
+from tesla_fleet_api.const import NavigationOrder, Scope
 from tesla_fleet_api.exceptions import InvalidResource
 from tesla_fleet_api.tesla import EnergySiteRouter
 from tesla_fleet_api.tesla.powerwall.dispatch import DispatchRoute
@@ -110,6 +110,15 @@ _LOGGER = logging.getLogger(__name__)
 # Attributes
 
 # Services
+
+# The Fleet API's order numbers, where 0 is unknown and stands for an omitted
+# order. The Bluetooth protocol numbers the same orders from 0.
+NAVIGATION_ORDERS = {
+    0: NavigationOrder.REPLACE,
+    1: NavigationOrder.REPLACE,
+    2: NavigationOrder.PREPEND,
+    3: NavigationOrder.APPEND,
+}
 
 MAX_DISPATCH_POWER = 100000
 MAX_DISPATCH_DURATION = 86400
@@ -316,7 +325,9 @@ def async_setup_services(hass: HomeAssistant) -> None:
             vehicle.api.navigation_gps_request(
                 lat=call.data[TeslemetryServiceArgument.GPS][CONF_LATITUDE],
                 lon=call.data[TeslemetryServiceArgument.GPS][CONF_LONGITUDE],
-                order=call.data.get(TeslemetryServiceArgument.ORDER, 0),
+                order=NAVIGATION_ORDERS[
+                    call.data.get(TeslemetryServiceArgument.ORDER, 0)
+                ],
             ),
         )
 
@@ -331,7 +342,9 @@ def async_setup_services(hass: HomeAssistant) -> None:
                     probatio.Required(CONF_LATITUDE): cv.latitude,
                     probatio.Required(CONF_LONGITUDE): cv.longitude,
                 },
-                probatio.Optional(TeslemetryServiceArgument.ORDER): cv.positive_int,
+                probatio.Optional(TeslemetryServiceArgument.ORDER): probatio.All(
+                    cv.positive_int, probatio.In(NAVIGATION_ORDERS)
+                ),
             }
         ),
     )
