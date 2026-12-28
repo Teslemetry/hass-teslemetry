@@ -1549,6 +1549,42 @@ async def test_get_charging_history_without_and_with_dates(
     )
 
 
+async def test_get_charging_history_picker_times_use_home_time_zone(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_charging_history: AsyncMock,
+) -> None:
+    """Test times without an offset are read in Home Assistant's time zone.
+
+    Guards the bug where the times the date picker sends were read as UTC.
+    """
+    await hass.config.async_set_time_zone("Australia/Brisbane")
+    entry = await setup_platform(hass, [Platform.SENSOR])
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "LRW3F7EK4NC700000"), entry.entry_id
+    )
+    assert device
+    mock_charging_history.return_value = []
+
+    await hass.services.async_call(
+        DOMAIN,
+        TeslemetryService.GET_CHARGING_HISTORY,
+        {
+            CONF_DEVICE_ID: device.id,
+            TeslemetryServiceArgument.START_TIME: "2026-08-01 00:00:00",
+            TeslemetryServiceArgument.END_TIME: "2026-08-31 23:59:00",
+        },
+        blocking=True,
+        return_response=True,
+    )
+
+    mock_charging_history.assert_called_with(
+        vin="LRW3F7EK4NC700000",
+        start=datetime(2026, 7, 31, 14, 0, tzinfo=UTC),
+        end=datetime(2026, 8, 31, 13, 59, tzinfo=UTC),
+    )
+
+
 async def test_get_charging_history_missing_scope(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,

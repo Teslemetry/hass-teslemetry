@@ -29,6 +29,7 @@ from homeassistant.helpers import (
     issue_registry as ir,
     service,
 )
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, ISSUE_ENERGY_SITE_NOT_PAIRED
 from .helpers import (
@@ -815,8 +816,13 @@ def async_setup_services(hass: HomeAssistant) -> None:
         schema=probatio.Schema(
             {
                 probatio.Required(CONF_DEVICE_ID): cv.string,
-                probatio.Optional(TeslemetryServiceArgument.START_TIME): cv.datetime,
-                probatio.Optional(TeslemetryServiceArgument.END_TIME): cv.datetime,
+                # The date picker sends no offset, and the library reads such a time as UTC.
+                probatio.Optional(TeslemetryServiceArgument.START_TIME): probatio.All(
+                    cv.datetime, dt_util.as_utc
+                ),
+                probatio.Optional(TeslemetryServiceArgument.END_TIME): probatio.All(
+                    cv.datetime, dt_util.as_utc
+                ),
             }
         ),
         supports_response=SupportsResponse.ONLY,
