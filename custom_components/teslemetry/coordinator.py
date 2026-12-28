@@ -448,6 +448,7 @@ class TeslemetryEnergySiteLiveCoordinator(DataUpdateCoordinator[dict[str, Any]])
         self._local_ticks_to_skip = 0
         self._local_failures = 0
         self._on_gateway_not_found: Callable[[], None] | None = None
+        self._local_polling_stopped = False
         self._local_reached = False
         self.data = _index_wall_connectors(data)
 
@@ -463,11 +464,13 @@ class TeslemetryEnergySiteLiveCoordinator(DataUpdateCoordinator[dict[str, Any]])
         self._on_gateway_not_found = on_gateway_not_found
 
         @callback
-        def _async_clear_gateway_not_found() -> None:
+        def _async_stop_local_polling() -> None:
             self._on_gateway_not_found = None
+            self._local_polling_stopped = True
 
-        # Cancelling the timer does not stop a poll already in flight.
-        self.config_entry.async_on_unload(_async_clear_gateway_not_found)
+        # Cancelling the timer does not stop a poll already in flight, whose result
+        # must not raise or clear a repair that now belongs to the reloaded entry.
+        self.config_entry.async_on_unload(_async_stop_local_polling)
         # Its own timer, not update_interval, so stream pushes cannot postpone it.
         self.config_entry.async_on_unload(
             async_track_time_interval(
@@ -540,6 +543,8 @@ class TeslemetryEnergySiteLiveCoordinator(DataUpdateCoordinator[dict[str, Any]])
                         self._on_gateway_not_found = None
                         on_gateway_not_found()
             else:
+                if self._local_polling_stopped:
+                    return
                 if self._local_backoff_ticks > 1:
                     LOGGER.info(
                         "Local live poll for %s recovered", self.api.energy_site_id
