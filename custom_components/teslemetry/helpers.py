@@ -26,6 +26,7 @@ from tesla_fleet_api.teslemetry.energysite import TeslemetryEnergySite
 from teslemetry_stream.const import CreditsEvent
 
 from homeassistant.components import network
+from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_TOKEN
 from homeassistant.core import HomeAssistant, callback
@@ -320,7 +321,7 @@ async def handle_command[_T](
             translation_domain=DOMAIN,
             translation_key="command_connection_error",
         ) from e
-    LOGGER.debug("Command result: %s", result)
+    LOGGER.debug("Command result: %s", async_redact_data(result, {"tokens"}))
     return result
 
 

@@ -1,6 +1,7 @@
 """Test the Teslemetry button platform."""
 
 from copy import deepcopy
+import logging
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -112,6 +113,37 @@ async def test_keep_accessory_power_firmware_gate(
     assert (
         hass.states.get("button.test_disable_keep_accessory_power") is not None
     ) == expected
+
+
+async def test_press_wake_hides_tokens_in_log(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test the vehicle tokens in a wake reply stay out of the debug log."""
+    caplog.set_level(logging.DEBUG, logger="custom_components.teslemetry")
+    await setup_platform(hass, [Platform.BUTTON])
+
+    with patch(
+        "tesla_fleet_api.teslemetry.Vehicle.wake_up",
+        return_value={
+            "response": {
+                "result": True,
+                "vin": VIN,
+                "tokens": ["4f993c5b9e2b937b", "7a3153b1bbb48a96"],
+            }
+        },
+    ):
+        await hass.services.async_call(
+            BUTTON_DOMAIN,
+            SERVICE_PRESS,
+            {ATTR_ENTITY_ID: ["button.test_wake"]},
+            blocking=True,
+        )
+
+    assert f"Command result: {{'response': {{'result': True, 'vin': '{VIN}'" in (
+        caplog.text
+    )
+    assert "4f993c5b9e2b937b" not in caplog.text
+    assert "7a3153b1bbb48a96" not in caplog.text
 
 
 async def test_press_insufficient_credits(
