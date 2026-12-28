@@ -43,6 +43,7 @@
       "key_pending": "[%key:component::teslemetry::config_subentries::energy_site::error::key_pending%]",
       "powerwall_unreachable": "[%key:component::teslemetry::config_subentries::energy_site::abort::powerwall_unreachable%]",
       "subscription_required": "Subscription required, please visit {short_url}",
+      "unexpected_gateway_error": "[%key:component::teslemetry::config_subentries::energy_site::error::unexpected_gateway_error%]",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "flow_title": "{name}",
@@ -92,7 +93,8 @@
         "key_not_approved": "Your Powerwall system rejected Home Assistant's key because it has not been approved. Flick the On/Off switch on your primary Powerwall off and back on to approve it, then submit again.",
         "key_not_registered": "Home Assistant's key is no longer registered on your Powerwall system. Restart setup to register it again.",
         "key_pending": "Home Assistant's key has not been approved yet. Flick the On/Off switch on your primary Powerwall off and back on to approve it, then submit again.",
-        "powerwall_unreachable": "[%key:component::teslemetry::config_subentries::energy_site::abort::powerwall_unreachable%]"
+        "powerwall_unreachable": "[%key:component::teslemetry::config_subentries::energy_site::abort::powerwall_unreachable%]",
+        "unexpected_gateway_error": "An unexpected error occurred while connecting to your Powerwall system. Check the Home Assistant log for the cause, then try again."
       },
       "initiate_flow": {
         "reconfigure": "Reconfigure energy site",
