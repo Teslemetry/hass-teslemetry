@@ -49,6 +49,7 @@ from .const import (
     VEHICLE_ISSUE_LEARN_MORE,
 )
 from .helpers import (
+    GatewayMismatchError,
     PowerwallKeyRejectedError,
     async_get_local_networks,
     async_verify_local_gateway,
@@ -255,10 +256,13 @@ class EnergySiteNotPairedRepairFlow(RepairsFlow):
 class GatewayNotFoundRepairFlow(RepairsFlow):
     """Handle a repair that finds a local Powerwall gateway's current address."""
 
-    def __init__(self, entry_id: str, subentry_id: str) -> None:
+    def __init__(
+        self, entry_id: str, subentry_id: str, gateway_din: str | None
+    ) -> None:
         """Create flow."""
         self.entry_id = entry_id
         self.subentry_id = subentry_id
+        self._gateway_din = gateway_din
         self._entry: TeslemetryConfigEntry | None = None
         self._subentry: ConfigSubentry | None = None
         self._key_pem = b""
@@ -382,7 +386,11 @@ class GatewayNotFoundRepairFlow(RepairsFlow):
                 self._subentry.data[CONF_PASSWORD],
                 self._key_pem,
                 legacy_gateway=self._subentry.data.get(CONF_LEGACY_GATEWAY, False),
+                gateway_din=self._gateway_din,
             )
+        except GatewayMismatchError as err:
+            LOGGER.warning("Address belongs to another Powerwall system: %s", err)
+            return "wrong_gateway"
         except PowerwallKeyRejectedError as err:
             LOGGER.warning("Powerwall rejected the signed read: %s", err.__cause__)
             return "key_not_approved"
@@ -449,6 +457,9 @@ async def async_create_fix_flow(
         and isinstance(entry_id := data.get("entry_id"), str)
         and isinstance(subentry_id := data.get("subentry_id"), str)
     ):
-        return GatewayNotFoundRepairFlow(entry_id, subentry_id)
+        gateway_din = data.get("gateway_din")
+        return GatewayNotFoundRepairFlow(
+            entry_id, subentry_id, gateway_din if isinstance(gateway_din, str) else None
+        )
 
     return ConfirmRepairFlow()

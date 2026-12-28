@@ -165,6 +165,7 @@ async def async_verify_local_gateway(
     key_pem: bytes,
     *,
     legacy_gateway: bool,
+    gateway_din: str | None = None,
 ) -> None:
     """Prove the LAN connection and the RSA key against the gateway."""
     async with create_powerwall_client(
@@ -177,6 +178,8 @@ async def async_verify_local_gateway(
             host,
             din.split("-", 1)[0],
         )
+        if gateway_din and din != gateway_din:
+            raise GatewayMismatchError(f"Gateway at {host} reports DIN {din}")
         try:
             # connect() passed the password, so a failure here is key rejection.
             await client.get_status()
