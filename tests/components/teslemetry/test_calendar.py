@@ -152,6 +152,13 @@ def mock_site_info_weekday_weekend(
         yield mock
 
 
+def _set_site_time_zone(mock_site_info: AsyncMock, time_zone: str) -> None:
+    """Move the mocked energy site to another time zone."""
+    site_info = mock_site_info.side_effect()
+    site_info["response"]["installation_time_zone"] = time_zone
+    mock_site_info.side_effect = lambda: deepcopy(site_info)
+
+
 @pytest.fixture
 def mock_site_info_invalid_price(mock_site_info) -> Generator[AsyncMock]:
     """Mock site_info with non-numeric price data."""
@@ -733,6 +740,177 @@ async def test_calendar_season_change_while_running(
         (old_start, midnight, old_message),
         (midnight, new_end, new_message),
     ]
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_legacy")
+@pytest.mark.parametrize(
+    ("mock_site_info_weekday_weekend", "expected_changes"),
+    [
+        pytest.param(
+            {
+                "ON_PEAK": {
+                    "periods": [
+                        {"toDayOfWeek": 6, "fromHour": 1, "fromMinute": 30, "toHour": 2}
+                    ]
+                }
+            },
+            ["2024-11-03T09:30:00+00:00", "2024-11-03T10:00:00+00:00"],
+            id="before_next_period",
+        ),
+        pytest.param(
+            {
+                "OFF_PEAK": {
+                    "periods": [
+                        {"toDayOfWeek": 6, "fromHour": 2, "toHour": 1, "toMinute": 30}
+                    ]
+                }
+            },
+            ["2024-11-03T09:30:00+00:00"],
+            id="inside_overnight_period",
+        ),
+    ],
+    indirect=["mock_site_info_weekday_weekend"],
+)
+async def test_calendar_repeated_daylight_saving_hour(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_site_info_weekday_weekend: AsyncMock,
+    expected_changes: list[str],
+) -> None:
+    """Test the next changes are scheduled ahead in the repeated hour.
+
+    Guards the bug where 01:30 resolved to its first pass, already in the past,
+    so the entity rewrote its state in an endless loop.
+    """
+    time_zone = "America/Los_Angeles"
+    _set_site_time_zone(mock_site_info_weekday_weekend, time_zone)
+    await hass.config.async_set_time_zone(time_zone)
+    # The second 01:15 local time
+    freezer.move_to("2024-11-03T09:15:00Z")
+
+    # Recorded instead of scheduled, because the loop would hang the test
+    with patch(
+        "homeassistant.components.calendar.entity.async_track_point_in_time"
+    ) as mock_track:
+        await setup_platform(hass, [Platform.CALENDAR])
+
+    changes = [
+        dt_util.as_utc(call.args[2]).isoformat() for call in mock_track.call_args_list
+    ]
+    assert changes == expected_changes
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_legacy")
+@pytest.mark.parametrize(
+    "mock_site_info_weekday_weekend",
+    [
+        {
+            "ON_PEAK": {
+                "periods": [
+                    {"toDayOfWeek": 6, "fromHour": 2, "fromMinute": 30, "toHour": 3}
+                ]
+            }
+        }
+    ],
+    indirect=True,
+)
+@pytest.mark.parametrize(
+    ("site_time_zone", "time_zone", "now", "expected_start"),
+    [
+        pytest.param(
+            "America/Los_Angeles",
+            "UTC",
+            "2024-03-10T08:15:00Z",
+            "2024-03-11 09:30:00",
+            id="site_clock_moves_forward",
+        ),
+        pytest.param(
+            "America/Chicago",
+            "America/Los_Angeles",
+            "2024-11-03T05:15:00Z",
+            "2024-11-04 00:30:00",
+            id="home_assistant_clock_moves_back",
+        ),
+    ],
+)
+async def test_calendar_skips_period_reversed_by_clock_change(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_site_info_weekday_weekend: AsyncMock,
+    site_time_zone: str,
+    time_zone: str,
+    now: str,
+    expected_start: str,
+) -> None:
+    """Test a period that a clock change makes end before it starts is skipped.
+
+    Guards the bug where building its event raised, so the calendar did not load.
+    """
+    _set_site_time_zone(mock_site_info_weekday_weekend, site_time_zone)
+    await hass.config.async_set_time_zone(time_zone)
+    freezer.move_to(now)
+
+    await setup_platform(hass, [Platform.CALENDAR])
+
+    state = hass.states.get(ENTITY_BUY)
+    assert state
+    assert state.state == "off"
+    assert state.attributes["start_time"] == expected_start
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_legacy")
+@pytest.mark.parametrize(
+    "mock_site_info_weekday_weekend",
+    [
+        {
+            "ON_PEAK": {
+                "periods": [
+                    {
+                        "toDayOfWeek": 6,
+                        "fromHour": 8,
+                        "fromMinute": 30,
+                        "toHour": 9,
+                        "toMinute": 30,
+                    }
+                ]
+            }
+        }
+    ],
+    indirect=True,
+)
+async def test_calendar_lists_period_across_repeated_hour(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_site_info_weekday_weekend: AsyncMock,
+) -> None:
+    """Test a period is listed when both ends read 01:30 in Home Assistant's zone.
+
+    Guards the bug where it was skipped as if it had no duration.
+    """
+    _set_site_time_zone(mock_site_info_weekday_weekend, "UTC")
+    await hass.config.async_set_time_zone("America/Los_Angeles")
+    freezer.move_to("2024-11-03T07:00:00Z")
+
+    await setup_platform(hass, [Platform.CALENDAR])
+
+    result = await hass.services.async_call(
+        CALENDAR_DOMAIN,
+        CalendarService.GET_EVENTS,
+        {
+            ATTR_ENTITY_ID: [ENTITY_BUY],
+            CalendarServiceArgument.START_DATE_TIME: dt_util.parse_datetime(
+                "2024-11-03T07:00:00Z"
+            ),
+            CalendarServiceArgument.END_DATE_TIME: dt_util.parse_datetime(
+                "2024-11-03T12:00:00Z"
+            ),
+        },
+        blocking=True,
+        return_response=True,
+    )
+    assert [
+        (event["start"], event["end"]) for event in result[ENTITY_BUY]["events"]
+    ] == [("2024-11-03T08:30:00+00:00", "2024-11-03T09:30:00+00:00")]
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

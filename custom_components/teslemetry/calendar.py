@@ -47,14 +47,24 @@ def _is_day_in_range(day_of_week: int, from_day: int, to_day: int) -> bool:
     return day_of_week >= from_day or day_of_week <= to_day
 
 
+def _add_days(value: datetime, days: int) -> datetime:
+    """Add days, keeping the fold that datetime arithmetic drops.
+
+    Without it, a time in the hour repeated when daylight saving ends resolves to
+    the first pass, and the calendar entity keeps rescheduling a time in the past.
+    """
+    return (value + timedelta(days=days)).replace(fold=value.fold)
+
+
 def _period_datetime(base_day: datetime, hour: int, minute: int) -> datetime:
     """Resolve a tariff hour/minute, normalising the hour-24 and minute-60 end-of-boundary encodings."""
     # Tesla marks an end of day as hour 24 and an end of hour as minute 60, both of
     # which datetime.replace rejects, so roll the overflow into the hour and day.
     day_offset, hour = divmod(hour + minute // 60, 24)
-    return base_day.replace(
-        hour=hour, minute=minute % 60, second=0, microsecond=0
-    ) + timedelta(days=day_offset)
+    return _add_days(
+        base_day.replace(hour=hour, minute=minute % 60, second=0, microsecond=0),
+        day_offset,
+    )
 
 
 def _parse_period_times(
@@ -81,7 +91,7 @@ def _parse_period_times(
     )
 
     if end_time <= start_time:
-        end_time += timedelta(days=1)
+        end_time = _add_days(end_time, 1)
 
     return start_time, end_time
 
@@ -141,7 +151,7 @@ class TeslemetryTariffSchedule(TeslemetryEnergyInfoEntity, CalendarEntity):
         now = dt_util.now(self._time_zone)
 
         # Yesterday's instances cover the periods that cross midnight
-        for base_day in (now, now - timedelta(days=1)):
+        for base_day in (now, _add_days(now, -1)):
             for event in self._get_day_events(base_day):
                 if event.start <= now < event.end:
                     return event
@@ -152,7 +162,7 @@ class TeslemetryTariffSchedule(TeslemetryEnergyInfoEntity, CalendarEntity):
         for days in range(367):
             upcoming = [
                 event
-                for event in self._get_day_events(now + timedelta(days=days))
+                for event in self._get_day_events(_add_days(now, days))
                 if event.start > now
             ]
             if upcoming:
@@ -198,8 +208,8 @@ class TeslemetryTariffSchedule(TeslemetryEnergyInfoEntity, CalendarEntity):
         if not (season_name := self._get_current_season(base_day)):
             return
 
-        yesterday = base_day - timedelta(days=1)
-        tomorrow = base_day + timedelta(days=1)
+        yesterday = _add_days(base_day, -1)
+        tomorrow = _add_days(base_day, 1)
         starts_season = self._get_current_season(yesterday) != season_name
         ends_season = self._get_current_season(tomorrow) != season_name
 
@@ -216,6 +226,10 @@ class TeslemetryTariffSchedule(TeslemetryEnergyInfoEntity, CalendarEntity):
                     if ends_season:
                         end = min(end, _period_datetime(tomorrow, 0, 0))
                     if start >= end:
+                        continue
+                    # A clock change can make a period end before it starts in Home
+                    # Assistant's time zone, which CalendarEvent rejects
+                    if dt_util.as_local(start) > dt_util.as_local(end):
                         continue
                     yield _build_event(
                         self.key_base,
