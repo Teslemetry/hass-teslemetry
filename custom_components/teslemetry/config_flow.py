@@ -691,6 +691,7 @@ class EnergySitePairingFlow[_ResultT: FlowResult[Any, Any]](
     ) -> SubentryFlowResult:
         """Show the credentials form for step_id and verify what it submits."""
         errors: dict[str, str] = {}
+        host = self._default_gateway_host()
         if user_input is not None:
             if TYPE_CHECKING:
                 assert self._energy_site is not None
@@ -717,6 +718,9 @@ class EnergySitePairingFlow[_ResultT: FlowResult[Any, Any]](
             except PowerwallError as err:
                 LOGGER.warning("Local Powerwall verify failed at %s: %s", host, err)
                 errors["base"] = "cannot_connect"
+            except Exception:  # noqa: BLE001
+                LOGGER.exception("Unexpected error verifying the Powerwall at %s", host)
+                errors["base"] = "unexpected_gateway_error"
             else:
                 return self._async_save_credentials(host, password)
 
@@ -726,7 +730,7 @@ class EnergySitePairingFlow[_ResultT: FlowResult[Any, Any]](
                 {
                     probatio.Required(
                         CONF_HOST,
-                        default=self._default_gateway_host() or probatio.UNDEFINED,
+                        default=host or probatio.UNDEFINED,
                     ): str,
                     probatio.Required(probatio.Secret(CONF_PASSWORD)): str,
                 }

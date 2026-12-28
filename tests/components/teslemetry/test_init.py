@@ -2457,6 +2457,7 @@ async def test_local_gateway_not_found_raises_repair(
     assert issue.data == {
         "entry_id": entry.entry_id,
         "subentry_id": subentry.subentry_id,
+        "gateway_din": GATEWAY_DIN,
     }
 
 
@@ -2619,6 +2620,63 @@ async def test_gateway_repair_not_created_when_unloaded_during_poll(
 
     assert poll_failed.is_set()
     assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is None
+
+
+async def test_gateway_repair_kept_when_old_poll_succeeds_after_reload(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    issue_registry: ir.IssueRegistry,
+    mock_powerwall_connect: AsyncMock,
+    mock_powerwall_live_status: AsyncMock,
+) -> None:
+    """A poll still running at unload does not clear the reloaded entry's repair."""
+    entry = _entry_with_powerwall()
+    entry.add_to_hass(hass)
+    mock_powerwall_connect.side_effect = PowerwallConnectionError("unreachable")
+    await _setup_entry_with_powerwall(hass, entry, AsyncMock(return_value=None))
+    await _fail_local_polls(hass, freezer)
+    assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is not None
+
+    poll_started = asyncio.Event()
+    release_poll = asyncio.Event()
+    poll_finished = asyncio.Event()
+
+    async def _read_when_released() -> dict[str, Any]:
+        poll_started.set()
+        await release_poll.wait()
+        poll_finished.set()
+        return deepcopy(_LOCAL_LIVE_STATUS)
+
+    mock_powerwall_connect.side_effect = None
+    mock_powerwall_live_status.side_effect = _read_when_released
+    # Blocking till done here would wait on the held poll.
+    for _ in range(2**ENERGY_LIVE_LOCAL_FAILURE_THRESHOLD):
+        freezer.tick(ENERGY_LIVE_INTERVAL)
+        async_fire_time_changed(hass)
+    assert poll_started.is_set()
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    mock_powerwall_connect.side_effect = PowerwallConnectionError("unreachable")
+    with (
+        patch(
+            "custom_components.teslemetry._async_get_rsa_key_pem",
+            return_value=_TEST_RSA_KEY_PEM,
+        ),
+        patch(
+            "tesla_fleet_api.teslemetry.energysite.TeslemetryEnergySite.find_gateway_address",
+            new=AsyncMock(return_value=None),
+        ),
+        patch("custom_components.teslemetry.PLATFORMS", []),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+    assert not poll_finished.is_set()
+    release_poll.set()
+    await hass.async_block_till_done()
+
+    assert poll_finished.is_set()
+    issue = issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID)
+    assert issue is not None
+    assert issue.active
 
 
 async def test_gateway_repairs_per_entry_for_shared_site(

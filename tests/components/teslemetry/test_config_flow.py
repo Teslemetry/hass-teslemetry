@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import AsyncGenerator, Generator
 from copy import deepcopy
+from json import JSONDecodeError
 import logging
 import time
 from typing import Any
@@ -2878,6 +2879,12 @@ async def test_subentry_lookup_failure_recovers(
             f"Local Powerwall verify failed at {HOST}",
             id="signed_read_unreachable",
         ),
+        pytest.param(
+            {"connect_error": JSONDecodeError("Expecting value", "<html>", 0)},
+            "unexpected_gateway_error",
+            f"Unexpected error verifying the Powerwall at {HOST}",
+            id="login_reply_not_json",
+        ),
     ],
 )
 async def test_subentry_credentials_errors(
@@ -2914,6 +2921,7 @@ async def test_subentry_credentials_errors(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "credentials"
     assert result["errors"] == {"base": expected_error}
+    assert _credentials_host_default(result) == HOST
     assert not entry.get_subentries_of_type(SUBENTRY_TYPE_ENERGY_SITE)
     assert expected_log in caplog.text
 
@@ -4191,6 +4199,39 @@ async def test_dhcp_discovery_adds_energy_site(
         CONF_LEGACY_GATEWAY: False,
     }
     mock_reload.assert_called_once_with(entry.entry_id)
+
+
+@pytest.mark.usefixtures("mock_rsa_key")
+async def test_dhcp_discovery_unexpected_gateway_error(
+    hass: HomeAssistant, mock_gateway_discovery: AsyncMock
+) -> None:
+    """The discovery flow, which has its own error texts, explains an unexpected error."""
+    await _setup_account_no_subentry(hass)
+    mock_gateway_discovery.return_value = HOST
+    result = await _start_dhcp_flow(hass)
+
+    with (
+        patch(
+            "tesla_fleet_api.teslemetry.energysite.TeslemetryEnergySite.find_authorized_clients",
+            new=AsyncMock(
+                return_value=_own_key_clients(AuthorizedClientState.VERIFIED)
+            ),
+        ),
+        patch(
+            "custom_components.teslemetry.helpers.PowerwallClient",
+            return_value=_mock_powerwall_client(
+                connect_error=JSONDecodeError("Expecting value", "<html>", 0)
+            ),
+        ),
+    ):
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: HOST, CONF_PASSWORD: PASSWORD}
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "credentials"
+    assert result["errors"] == {"base": "unexpected_gateway_error"}
 
 
 @pytest.mark.parametrize(

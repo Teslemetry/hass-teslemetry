@@ -89,7 +89,7 @@ from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.setup import async_setup_component
 
 from . import mock_config_entry, setup_platform
-from .const import COMMAND_OK, METADATA, PRODUCTS
+from .const import COMMAND_OK, GATEWAY_DIN, METADATA, PRODUCTS
 
 VEHICLE_VIN = "LRW3F7EK4NC700000"
 VEHICLE_INTERVAL = timedelta(seconds=60)
@@ -103,7 +103,6 @@ HOST = "192.168.91.1"
 NEW_HOST = "192.168.91.2"
 PASSWORD = "abcde"
 MANUAL_HOST = "192.168.91.3"
-GATEWAY_DIN = "1707000-11-L--TG1234567890AB"
 ENTRY_ID = "01JTESLEMETRYENTRY00000000"
 GATEWAY_ISSUE_ID = f"gateway_not_found_{ENTRY_ID}_{SITE_ID}"
 BLE_KEY_ISSUE_ID = f"{ISSUE_TYPE_BLE_KEY_REJECTED}_{ENTRY_ID}_{VEHICLE_VIN}"
@@ -1577,6 +1576,13 @@ async def test_gateway_repair_verifies_gateway_1_with_full_password(
             "Powerwall rejected the signed read: unapproved",
             id="key_not_approved",
         ),
+        pytest.param(
+            ["1707000-30-L--TG00000000000A"],
+            None,
+            "wrong_gateway",
+            f"Powerwall at {MANUAL_HOST} accepted the password, part number 1707000",
+            id="wrong_gateway",
+        ),
     ],
 )
 async def test_gateway_repair_manual_address(
@@ -1590,7 +1596,7 @@ async def test_gateway_repair_manual_address(
     expected_step: str,
     expected_default: str | None,
     lookup_errors: dict[str, str],
-    connect_error: Exception | None,
+    connect_error: Exception | list[str] | None,
     status_error: PowerwallError | None,
     error: str,
     expected_log: str,
@@ -1632,6 +1638,42 @@ async def test_gateway_repair_manual_address(
     assert subentry.data[CONF_PASSWORD] == PASSWORD
     mock_reload.assert_called_once_with(entry.entry_id)
     assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is None
+
+
+async def test_gateway_repair_accepts_replaced_gateway(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    hass_client: ClientSessionGenerator,
+    mock_products: AsyncMock,
+    mock_powerwall_client: MagicMock,
+) -> None:
+    """An open repair accepts the gateway Tesla reports after a hardware replacement."""
+    entry = await _setup_entry_with_lost_gateway(hass, freezer)
+    client = await hass_client()
+
+    new_gateway_din = "1707000-30-L--TG00000000000A"
+    products = deepcopy(PRODUCTS)
+    products["response"][1]["gateway_id"] = new_gateway_din
+    mock_products.return_value = products
+    with (
+        patch(FIND_GATEWAY_ADDRESS, new=AsyncMock(return_value=None)),
+        patch("custom_components.teslemetry.PLATFORMS", []),
+    ):
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        result = await start_repair_fix_flow(client, DOMAIN, GATEWAY_ISSUE_ID)
+    assert result["type"] == FlowResultType.FORM
+
+    mock_powerwall_client.connect.side_effect = None
+    mock_powerwall_client.connect.return_value = new_gateway_din
+    with patch.object(hass.config_entries, "async_schedule_reload"):
+        result = await process_repair_fix_flow(
+            client, result["flow_id"], json={CONF_HOST: MANUAL_HOST}
+        )
+
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    subentry = entry.get_subentries_of_type(SUBENTRY_TYPE_ENERGY_SITE)[0]
+    assert subentry.data[CONF_HOST] == MANUAL_HOST
 
 
 @pytest.mark.parametrize(

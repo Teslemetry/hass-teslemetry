@@ -26,6 +26,7 @@ from tesla_fleet_api.teslemetry.energysite import TeslemetryEnergySite
 from teslemetry_stream.const import CreditsEvent
 
 from homeassistant.components import network
+from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_TOKEN
 from homeassistant.core import HomeAssistant, callback
@@ -164,6 +165,7 @@ async def async_verify_local_gateway(
     key_pem: bytes,
     *,
     legacy_gateway: bool,
+    gateway_din: str | None = None,
 ) -> None:
     """Prove the LAN connection and the RSA key against the gateway."""
     async with create_powerwall_client(
@@ -176,6 +178,8 @@ async def async_verify_local_gateway(
             host,
             din.split("-", 1)[0],
         )
+        if gateway_din and din != gateway_din:
+            raise GatewayMismatchError(f"Gateway at {host} reports DIN {din}")
         try:
             # connect() passed the password, so a failure here is key rejection.
             await client.get_status()
@@ -320,7 +324,7 @@ async def handle_command[_T](
             translation_domain=DOMAIN,
             translation_key="command_connection_error",
         ) from e
-    LOGGER.debug("Command result: %s", result)
+    LOGGER.debug("Command result: %s", async_redact_data(result, {"tokens"}))
     return result
 
 

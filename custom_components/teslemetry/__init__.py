@@ -850,7 +850,14 @@ async def _async_resolve_energy_site_api(
     except PowerwallError as err:
         # Another device may have taken the old address, so any refusal is a lead.
         powerwall_client, on_gateway_not_found = await _async_rediscover_gateway(
-            hass, entry, subentry, powerwall_client, cloud_energy_site, key_pem, err
+            hass,
+            entry,
+            subentry,
+            powerwall_client,
+            cloud_energy_site,
+            key_pem,
+            gateway_din,
+            err,
         )
     else:
         ir.async_delete_issue(
@@ -897,6 +904,7 @@ def _async_create_gateway_not_found_issue(
     subentry_id: str,
     site_title: str,
     site_id: int,
+    gateway_din: str | None,
 ) -> None:
     """Create the gateway_not_found repair issue for an energy site."""
     # The subentry can be removed while the gateway lookup or poll is awaited.
@@ -912,7 +920,11 @@ def _async_create_gateway_not_found_issue(
         severity=ir.IssueSeverity.WARNING,
         translation_key=ISSUE_GATEWAY_NOT_FOUND,
         translation_placeholders={"site": site_title},
-        data={"entry_id": entry.entry_id, "subentry_id": subentry_id},
+        data={
+            "entry_id": entry.entry_id,
+            "subentry_id": subentry_id,
+            "gateway_din": gateway_din,
+        },
     )
 
 
@@ -923,6 +935,7 @@ async def _async_rediscover_gateway(
     stale_client: PowerwallClient,
     cloud_energy_site: TeslemetryEnergySite,
     key_pem: bytes,
+    gateway_din: str | None,
     error: PowerwallError,
 ) -> tuple[PowerwallClient, Callable[[], None] | None]:
     """Return a client at the gateway's new address, or the stale client with a deferred repair."""
@@ -984,23 +997,24 @@ async def _async_rediscover_gateway(
         site_id,
         error,
     )
-    # Keep an existing issue, and any dismissal, alive across reloads. One restored
-    # after a restart is inactive, so it still waits for local polls to raise it again.
-    if (issue := ir.async_get(hass).async_get_issue(DOMAIN, issue_id)) is not None:
-        ir.async_keep_issue(hass, DOMAIN, issue_id)
-        if issue.active:
-            return stale_client, None
-    return (
-        stale_client,
-        partial(
-            _async_create_gateway_not_found_issue,
-            hass,
-            entry,
-            subentry.subentry_id,
-            subentry.title,
-            site_id,
-        ),
+    create_issue = partial(
+        _async_create_gateway_not_found_issue,
+        hass,
+        entry,
+        subentry.subentry_id,
+        subentry.title,
+        site_id,
+        gateway_din,
     )
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
+    if issue is not None and issue.active:
+        # The gateway may have been replaced since, so store its current DIN.
+        create_issue()
+        return stale_client, None
+    # Keep the dismissal of an issue restored after a restart. It is inactive, so it
+    # still waits for local polls to raise it again.
+    ir.async_keep_issue(hass, DOMAIN, issue_id)
+    return stale_client, create_issue
 
 
 async def _async_setup_charge_on_solar(
