@@ -14,6 +14,7 @@ from aiohttp import ClientError
 from bleak.exc import BleakError
 from tesla_fleet_api.const import Scope
 from tesla_fleet_api.exceptions import (
+    Conflict,
     Forbidden,
     InvalidToken,
     LoginRequired,
@@ -2111,7 +2112,7 @@ async def async_migrate_entry(
             data = await Teslemetry(session, access_token).migrate_to_oauth(
                 CLIENT_ID, hass.config.location_name
             )
-        except (ClientError, TypeError) as e:
+        except (ClientError, Conflict, TypeError) as e:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN,
                 translation_key="auth_failed_migration",

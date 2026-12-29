@@ -455,6 +455,7 @@ class TeslemetryOnGridSolarCurtailmentSwitchEntity(
     ) -> None:
         """Initialize the Switch."""
         super().__init__(data, "on_grid_solar_curtailment_enabled")
+        self.site = data
         self.scoped = Scope.ENERGY_CMDS in scopes
 
     @override
@@ -469,6 +470,7 @@ class TeslemetryOnGridSolarCurtailmentSwitchEntity(
         await handle_config_json_command(
             self.hass,
             self.config_entry,
+            self.site,
             self.api.set_on_grid_solar_curtailment(enabled),
         )
         self._attr_is_on = enabled

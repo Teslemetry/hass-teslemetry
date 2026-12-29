@@ -3,10 +3,11 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from ipaddress import IPv4Address, IPv4Network
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, NoReturn, cast
 
 from aiohttp import ClientError
 from tesla_fleet_api.exceptions import (
+    EnergySiteNotPaired,
     InsufficientCredits,
     InvalidToken,
     TeslaFleetError,
@@ -30,7 +31,7 @@ from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_TOKEN
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
@@ -51,7 +52,7 @@ from .const import (
 )
 
 if TYPE_CHECKING:
-    from .models import TeslemetryConfigEntry
+    from .models import TeslemetryConfigEntry, TeslemetryEnergyData
 
 # A credits event clears the repair only with this much headroom, so an account
 # that is still nearly exhausted keeps it.
@@ -115,6 +116,38 @@ def gateway_issue_id(entry_id: str, site_id: int) -> str:
 def energy_site_not_paired_issue_id(entry_id: str, site_id: int) -> str:
     """Return the repair issue id for a site Teslemetry cannot sign commands for."""
     return f"{ISSUE_ENERGY_SITE_NOT_PAIRED}_{entry_id}_{site_id}"
+
+
+@callback
+def async_raise_energy_site_not_paired(
+    hass: HomeAssistant,
+    entry: TeslemetryConfigEntry,
+    site: TeslemetryEnergyData,
+    cause: EnergySiteNotPaired | None = None,
+) -> NoReturn:
+    """Refuse a command Teslemetry cannot sign for a site, with a repair to pair it."""
+    # A solar-only site has no gateway to pair, so the fix flow cannot help it.
+    if site.can_local_control:
+        placeholders = {
+            "site": site.device["name"],
+            "link": f"{site.device['configuration_url']}/setup",
+        }
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            energy_site_not_paired_issue_id(entry.entry_id, site.id),
+            config_entry_id=entry.entry_id,
+            is_fixable=True,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_ENERGY_SITE_NOT_PAIRED,
+            translation_placeholders=placeholders,
+            data={"entry_id": entry.entry_id, "site_id": site.id, **placeholders},
+        )
+    raise ServiceValidationError(
+        translation_domain=DOMAIN,
+        translation_key=ISSUE_ENERGY_SITE_NOT_PAIRED,
+        translation_placeholders={"site": site.device["name"]},
+    ) from cause
 
 
 def cloud_energy_site(api: EnergySite | EnergySiteRouter) -> TeslemetryEnergySite:
@@ -331,11 +364,17 @@ async def handle_command[_T](
 async def handle_energy_site_command(
     hass: HomeAssistant,
     entry: TeslemetryConfigEntry,
+    site: TeslemetryEnergyData,
     command: Awaitable[dict[str, Any]],
 ) -> dict[str, Any]:
-    """Handle a command that a paired energy site may send to its local Powerwall gateway."""
+    """Handle a command signed by Teslemetry or sent to the local Powerwall gateway."""
     try:
         return await handle_command(hass, entry, command)
+    except HomeAssistantError as e:
+        # The metadata can report a site as paired that the API then refuses.
+        if isinstance(e.__cause__, EnergySiteNotPaired):
+            async_raise_energy_site_not_paired(hass, entry, site, e.__cause__)
+        raise
     except PowerwallNotSupportedError as e:
         raise HomeAssistantError(
             translation_domain=DOMAIN,
@@ -365,10 +404,11 @@ async def handle_energy_site_command(
 async def handle_config_json_command(
     hass: HomeAssistant,
     entry: TeslemetryConfigEntry,
+    site: TeslemetryEnergyData,
     command: Awaitable[dict[str, Any]],
 ) -> None:
     """Handle a gateway config.json write, which is not applied if the file changed meanwhile."""
-    result = await handle_energy_site_command(hass, entry, command)
+    result = await handle_energy_site_command(hass, entry, site, command)
     if not result["response"]["applied"]:
         raise HomeAssistantError(
             translation_domain=DOMAIN,

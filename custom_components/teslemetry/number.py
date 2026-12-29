@@ -418,6 +418,7 @@ class TeslemetryEnergyGridLimitNumberEntity(TeslemetryEnergyInfoEntity, NumberEn
         """Initialize the number entity."""
         self.scoped = Scope.ENERGY_CMDS in scopes
         self.entity_description = description
+        self.site = data
         super().__init__(data, description.key)
 
     @override
@@ -436,6 +437,7 @@ class TeslemetryEnergyGridLimitNumberEntity(TeslemetryEnergyInfoEntity, NumberEn
         await handle_config_json_command(
             self.hass,
             self.config_entry,
+            self.site,
             self.entity_description.func(self.api, value),
         )
         self._attr_native_value = value
