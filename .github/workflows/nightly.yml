@@ -16,6 +16,9 @@ concurrency:
   group: "nightly-pre-release"
   # A run stopped between the tag push and the release is a partial publish.
   cancel-in-progress: false
+  # By default a newer waiting run cancels the one already waiting, so a manual
+  # dry run could drop a queued publish.
+  queue: "max"
 
 jobs:
   # Two jobs because permissions take no expressions: only this one can write.
