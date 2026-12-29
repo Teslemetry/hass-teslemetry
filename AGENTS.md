@@ -33,7 +33,7 @@ Compat shims for the floor are commented `HACS stable-core compat` or `TEMPORARY
 
 `release.sh` owns the steps; its header lists them. There is one channel: every build is a GitHub pre-release built from `main`. The owner promotes a tested pre-release to latest (`gh release edit v<version> --repo Teslemetry/hass-teslemetry --prerelease=false --latest`). The script never builds latest.
 
-A systemd timer (`~/tools/hacs-release/hacs-release.sh`) runs `release.sh daily --publish` at 00:00 UTC from a clean `origin/main` checkout.
+`.github/workflows/nightly.yml` runs `release.sh daily --publish` on `main` at 00:00 UTC and posts what it published to the nightly Discord channel; `release.yml` posts only releases a person publishes. Starting it by hand (`gh workflow run nightly.yml`) is a dry run unless given `-f dry_run=false`.
 
 ## Vendored tesla-fleet-api
 

@@ -15,10 +15,12 @@
 #   4. Build the zip with tesla_fleet_api vendored (scripts/build.sh), run the
 #      tests against it (scripts/smoke.sh), and resolve its requirements under
 #      core's constraints.
-#   5. With --publish: tag, publish the pre-release with the zip.
+#   5. With --publish: tag, publish the pre-release with the zip. On GitHub
+#      Actions, the step's output `tag` names what was published.
 #
-# Exit 0: published, or nothing new. Exit 1: a gate or the run failed, nothing
-# published. Without --publish the run is a dry run that pushes nothing.
+# Exit 0: published, or nothing new. Non-zero: a gate or the run failed, nothing
+# published, unless the error says partial publish: the tag is pushed without
+# its release. Without --publish the run is a dry run that pushes nothing.
 
 set -euo pipefail
 
@@ -193,6 +195,17 @@ Builds older than v3.0.0 request vehicle data every 30 seconds; v3.0.0 lowered t
 NOTE
 }
 
+# `::error::` makes GitHub Actions show the line as the run's error.
+partial_publish() {
+  local found=0
+  git ls-remote --exit-code origin "refs/tags/v$VERSION" >/dev/null 2>&1 || found=$?
+  # 2 is git's answer that origin has no such tag; any other failure leaves it
+  # unknown, so it still reports.
+  [ "$found" != 2 ] || return 0
+  printf '::error::Partial publish: tag v%s is pushed, but creating its release did not finish. Until the integration changes again, later runs publish nothing. Check %s for a release or draft of v%s, then finish it, or delete it and the tag (git push origin :refs/tags/v%s) and run again.\n' \
+    "$VERSION" "$REPO" "$VERSION" "$VERSION"
+}
+
 publish() {
   if [ "$PUBLISH" != 1 ]; then
     log "DRY RUN (no --publish flag)"
@@ -203,9 +216,14 @@ publish() {
   local last
   last=$(git tag -l 'v[0-9][0-9][0-9][0-9].*' | sort -V | tail -1)
   git tag -a "v$VERSION" -m "Pre-release $VERSION"
+  # A trap, so that a cancelled or timed-out run says it too, set before the push:
+  # origin can accept the tag while the push is still running.
+  trap partial_publish EXIT
   git push origin "v$VERSION"
   gh release create "v$VERSION" "$ZIP" --repo "$REPO" --prerelease \
     -t "Pre-release v$VERSION" -F "$NOTES" --generate-notes ${last:+--notes-start-tag "$last"}
+  trap - EXIT
+  [ -z "${GITHUB_OUTPUT:-}" ] || echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
   log "Published v$VERSION (prerelease) on $REPO"
 }
 
