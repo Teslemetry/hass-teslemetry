@@ -55,8 +55,10 @@ jobs:
         id: "release"
         env:
           GH_TOKEN: "${{ github.token }}"
+        # exec: a cancel or timeout signals only the step's shell, which would
+        # not pass it on, and release.sh has to get it to report a partial publish.
         # A dry run passes no argument at all: release.sh refuses an empty one.
-        run: "./release.sh daily ${RELEASE_ARGS:+\"$RELEASE_ARGS\"}"
+        run: "exec ./release.sh daily ${RELEASE_ARGS:+\"$RELEASE_ARGS\"}"
 
   dry-run:
     name: "Dry run"
