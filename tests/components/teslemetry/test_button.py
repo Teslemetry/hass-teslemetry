@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from syrupy.assertion import SnapshotAssertion
-from tesla_fleet_api.exceptions import InsufficientCredits
+from tesla_fleet_api.exceptions import Conflict, InsufficientCredits
 
 from custom_components.teslemetry.const import CREDITS_URL, DOMAIN
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, SERVICE_PRESS
@@ -210,6 +210,41 @@ async def test_battery_preconditioning_firmware_gate(
     assert (
         hass.states.get("button.test_stop_battery_preconditioning") is not None
     ) == expected
+
+
+async def test_press_vehicle_not_paired(
+    hass: HomeAssistant, mock_request: AsyncMock
+) -> None:
+    """Test a command refused for an unpaired vehicle key shows the API's message.
+
+    Source: https://github.com/Teslemetry/python-tesla-fleet-api/pull/296
+    """
+    await setup_platform(hass, [Platform.BUTTON])
+    mock_request.side_effect = Conflict(
+        {
+            "response": None,
+            "error": "vehicle_not_paired",
+            "error_description": (
+                "Teslemetry's virtual key isn't paired with this vehicle, and Tesla "
+                "refuses this command without it. Pair the key at "
+                "https://tesla.com/_ak/teslemetry.com, then retry."
+            ),
+        }
+    )
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(
+            BUTTON_DOMAIN,
+            SERVICE_PRESS,
+            {ATTR_ENTITY_ID: ["button.test_flash_lights"]},
+            blocking=True,
+        )
+
+    assert str(exc_info.value) == (
+        "Command returned exception: Teslemetry's virtual key isn't paired with this "
+        "vehicle, and Tesla refuses this command without it. Pair the key at "
+        "https://tesla.com/_ak/teslemetry.com, then retry."
+    )
 
 
 @pytest.mark.parametrize(

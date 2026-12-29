@@ -31,11 +31,11 @@ from homeassistant.helpers import (
 )
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, ISSUE_ENERGY_SITE_NOT_PAIRED
+from .const import DOMAIN
 from .helpers import (
     async_call_with_token_refresh,
+    async_raise_energy_site_not_paired,
     cloud_energy_site,
-    energy_site_not_paired_issue_id,
     handle_command,
     handle_energy_site_command,
     handle_vehicle_command,
@@ -182,32 +182,7 @@ def async_get_energy_site_for_signed_command(
     if not site.signed_commands_available(
         config.runtime_data.metadata_coordinator.data
     ):
-        # A solar-only site has no gateway to pair, so the fix flow cannot help it.
-        if site.can_local_control:
-            placeholders = {
-                "site": site.device["name"],
-                "link": f"{site.device['configuration_url']}/setup",
-            }
-            ir.async_create_issue(
-                hass,
-                DOMAIN,
-                energy_site_not_paired_issue_id(config.entry_id, site.id),
-                config_entry_id=config.entry_id,
-                is_fixable=True,
-                severity=ir.IssueSeverity.WARNING,
-                translation_key=ISSUE_ENERGY_SITE_NOT_PAIRED,
-                translation_placeholders=placeholders,
-                data={
-                    "entry_id": config.entry_id,
-                    "site_id": site.id,
-                    **placeholders,
-                },
-            )
-        raise ServiceValidationError(
-            translation_domain=DOMAIN,
-            translation_key=ISSUE_ENERGY_SITE_NOT_PAIRED,
-            translation_placeholders={"site": site.device["name"]},
-        )
+        async_raise_energy_site_not_paired(hass, config, site)
     return site, config
 
 
@@ -227,7 +202,7 @@ async def async_send_battery_command(
     """Send a battery command and track whether Remote Services blocks it."""
     issue_id = f"{ISSUE_REMOTE_SERVICES_DISABLED}_{config.entry_id}_{site.id}"
     try:
-        await handle_energy_site_command(hass, config, command)
+        await handle_energy_site_command(hass, config, site, command)
     except HomeAssistantError as err:
         cause = err.__cause__
         if not (

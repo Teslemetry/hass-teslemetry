@@ -32,6 +32,7 @@ from tesla_fleet_api.exceptions import (
     BluetoothCommandFailed,
     BluetoothTransportError,
     BluetoothUnconfirmedCommand,
+    Conflict,
     Forbidden,
     InsufficientCredits,
     InvalidResponse,
@@ -574,7 +575,19 @@ async def test_migrate_from_version_1_success(hass: HomeAssistant) -> None:
     assert mock_entry.state is ConfigEntryState.LOADED
 
 
-async def test_migrate_from_version_1_token_endpoint_error(hass: HomeAssistant) -> None:
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(
+            ClientResponseError(request_info=MagicMock(), history=(), status=400),
+            id="http_error",
+        ),
+        pytest.param(Conflict("Conflict"), id="conflict"),
+    ],
+)
+async def test_migrate_from_version_1_token_endpoint_error(
+    hass: HomeAssistant, error: BaseException
+) -> None:
     """Test config migration handles token endpoint errors."""
     mock_entry = MockConfigEntry(
         domain=DOMAIN,
@@ -588,9 +601,7 @@ async def test_migrate_from_version_1_token_endpoint_error(hass: HomeAssistant) 
         "custom_components.teslemetry.Teslemetry.migrate_to_oauth",
         new_callable=AsyncMock,
     ) as mock_migrate:
-        mock_migrate.side_effect = ClientResponseError(
-            request_info=MagicMock(), history=(), status=400
-        )
+        mock_migrate.side_effect = error
 
         mock_entry.add_to_hass(hass)
         await hass.config_entries.async_setup(mock_entry.entry_id)

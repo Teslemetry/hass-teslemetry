@@ -27,6 +27,7 @@ from tesla_fleet_api.exceptions import (
     BluetoothCommandFailed,
     BluetoothTimeout,
     BluetoothTransportError,
+    EnergySiteNotPaired,
     InvalidResponse,
     NotOnWhitelistFault,
     PrivateKeyError,
@@ -1908,6 +1909,84 @@ async def test_energy_site_repair_issue_created_by_command(
     assert issue.data == {
         "entry_id": entry.entry_id,
         "site_id": SITE_ID,
+        "site": "Energy Site",
+        "link": f"https://teslemetry.com/console/energy/{SITE_ID}/setup",
+    }
+
+
+@pytest.mark.parametrize(
+    ("domain", "service", "entity_id", "data"),
+    [
+        pytest.param(
+            DOMAIN,
+            TeslemetryService.DISPATCH_BATTERY_POWER,
+            None,
+            {"power": 5000, "duration": 1800},
+            id="dispatch",
+        ),
+        pytest.param(
+            DOMAIN, TeslemetryService.RESUME_BATTERY_OPERATION, None, {}, id="resume"
+        ),
+        pytest.param(
+            "number",
+            "set_value",
+            "number.energy_site_grid_export_limit",
+            {"value": 5},
+            id="grid_limit",
+        ),
+        pytest.param(
+            "switch",
+            "turn_on",
+            "switch.energy_site_solar_curtailment",
+            {},
+            id="solar_curtailment",
+        ),
+    ],
+)
+async def test_energy_site_repair_issue_created_by_api_refusal(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    mock_request: AsyncMock,
+    domain: str,
+    service: str,
+    entity_id: str | None,
+    data: dict[str, Any],
+) -> None:
+    """Test the API refusing a site the metadata calls paired raises the repair.
+
+    Source: https://github.com/Teslemetry/python-tesla-fleet-api/pull/296
+    """
+    entry = await setup_platform(hass, [Platform.NUMBER, Platform.SWITCH])
+    device = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, str(SITE_ID)), entry.entry_id
+    )
+    assert device
+    assert issue_registry.async_get_issue(DOMAIN, _energy_issue_id(entry)) is None
+    mock_request.side_effect = EnergySiteNotPaired(
+        {
+            "response": None,
+            "error": "energy_site_not_paired",
+            "error_description": (
+                "Teslemetry's key is not verified on this energy gateway: add it with "
+                "add_authorized_client, toggle the Powerwall power switch, then check "
+                "authorized_clients"
+            ),
+        }
+    )
+    target = {ATTR_ENTITY_ID: entity_id} if entity_id else {CONF_DEVICE_ID: device.id}
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(domain, service, {**data, **target}, True)
+
+    assert str(exc_info.value) == (
+        "Teslemetry is not paired with the Powerwall system for Energy Site, pair it "
+        "in the Teslemetry console or set up local control"
+    )
+    issue = issue_registry.async_get_issue(DOMAIN, _energy_issue_id(entry))
+    assert issue
+    assert issue.is_fixable
+    assert issue.translation_key == "energy_site_not_paired"
+    assert issue.translation_placeholders == {
         "site": "Energy Site",
         "link": f"https://teslemetry.com/console/energy/{SITE_ID}/setup",
     }
