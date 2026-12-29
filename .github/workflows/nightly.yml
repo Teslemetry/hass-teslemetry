@@ -1,0 +1,113 @@
+name: "Nightly pre-release"
+
+on:
+  schedule:
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Run every gate and publish nothing"
+        type: "boolean"
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: "nightly-pre-release"
+  # A run stopped between the tag push and the release is a partial publish.
+  cancel-in-progress: false
+
+jobs:
+  # Two jobs because permissions take no expressions: only this one can write.
+  publish:
+    name: "Publish"
+    # Named events only: `inputs.dry_run` is null elsewhere, and !null is true.
+    if: "github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)"
+    runs-on: "ubuntu-latest"
+    timeout-minutes: 30
+    permissions:
+      contents: "write"
+    outputs:
+      tag: "${{ steps.release.outputs.tag }}"
+    env:
+      # The branch's head, not the triggering commit: release.sh publishes only
+      # what origin/main points at.
+      CHECKOUT_REF: "main"
+      RELEASE_ARGS: "--publish"
+    steps: &release
+      - uses: "actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0" # v7.0.0
+        with:
+          ref: "${{ env.CHECKOUT_REF }}"
+          # release.sh compares with the newest tag, so it needs every tag.
+          fetch-depth: 0
+          filter: "blob:none"
+
+      - uses: "astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39" # v8.2.0
+        with:
+          enable-cache: false
+
+      - name: "Identity for the release tag"
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: "release.sh"
+        id: "release"
+        env:
+          GH_TOKEN: "${{ github.token }}"
+        # A dry run passes no argument at all: release.sh refuses an empty one.
+        run: "./release.sh daily ${RELEASE_ARGS:+\"$RELEASE_ARGS\"}"
+
+  dry-run:
+    name: "Dry run"
+    if: "!(github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run))"
+    runs-on: "ubuntu-latest"
+    timeout-minutes: 30
+    permissions:
+      contents: "read"
+    env:
+      CHECKOUT_REF: ""
+      RELEASE_ARGS: ""
+    steps: *release
+
+  # release.yml does not start for a release made with GITHUB_TOKEN, so this
+  # posts it. A release a person publishes reaches Discord through release.yml
+  # alone, and leaves this run no tag.
+  discord:
+    name: "Post to Discord nightly"
+    needs: "publish"
+    if: "needs.publish.outputs.tag != ''"
+    runs-on: "ubuntu-latest"
+    permissions:
+      contents: "read"
+    steps:
+      - name: "Post the release"
+        env:
+          GH_TOKEN: "${{ github.token }}"
+          GH_REPO: "${{ github.repository }}"
+          TAG: "${{ needs.publish.outputs.tag }}"
+          DISCORD_WEBHOOK: "${{ secrets.DISCORD_WEBHOOK_NIGHTLY }}"
+        shell: "bash"
+        run: |
+          if [ -z "$DISCORD_WEBHOOK" ]; then
+            echo "DISCORD_WEBHOOK_NIGHTLY is unset - nothing posted"
+            exit 0
+          fi
+          # Discord refuses an embed description over 4096 characters.
+          gh release view "$TAG" --json name,body,url | jq '{
+            username: "Teslemetry nightly for HACS",
+            embeds: [{
+              title: .name,
+              url: .url,
+              color: 2105893,
+              description: (.body
+                | gsub("\r"; "")
+                | gsub("<!--[\\s\\S]*?-->"; "")
+                | if length > 4096 then .[:4095] + "…" else . end)
+            }]
+          }' > "$RUNNER_TEMP/discord.json"
+          # The webhook is a secret, so it reaches curl on stdin, not as an argument.
+          printf 'url = "%s"\n' "$DISCORD_WEBHOOK" \
+            | curl --config - --silent --show-error --fail --retry 3 --max-time 30 \
+                --output /dev/null --header "Content-Type: application/json" \
+                --data @"$RUNNER_TEMP/discord.json"
