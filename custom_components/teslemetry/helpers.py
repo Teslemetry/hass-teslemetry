@@ -129,8 +129,8 @@ def async_raise_energy_site_not_paired(
     # A solar-only site has no gateway to pair, so the fix flow cannot help it.
     if site.can_local_control:
         placeholders = {
-            "site": site.device["name"],
-            "link": f"{site.device['configuration_url']}/setup",
+            "site": site.device.name,
+            "link": f"{site.device.configuration_url}/setup",
         }
         ir.async_create_issue(
             hass,
@@ -146,7 +146,7 @@ def async_raise_energy_site_not_paired(
     raise ServiceValidationError(
         translation_domain=DOMAIN,
         translation_key=ISSUE_ENERGY_SITE_NOT_PAIRED,
-        translation_placeholders={"site": site.device["name"]},
+        translation_placeholders={"site": site.device.name},
     ) from cause
 
 
@@ -324,6 +324,7 @@ async def handle_command[_T](
             hass,
             DOMAIN,
             insufficient_credits_issue_id(entry),
+            config_entry_id=entry.entry_id,
             is_fixable=False,
             # Setup does not check credits, so nothing would raise it again
             # after a restart while the account is still short.

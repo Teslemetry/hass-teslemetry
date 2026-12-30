@@ -176,8 +176,8 @@ _VEHICLE_ISSUE_ID_PATTERN = re.compile(
     f"({'|'.join(map(re.escape, VEHICLE_ISSUE_LEARN_MORE))})_"
 )
 
-# HACS compat: issue refresh helpers for the pinned core release. Rebound here,
-# not imported as ir, so the core import line every PR diff carries stays put.
+# HACS stable-core compat: issue helpers for the pinned core release. Rebound
+# here, not imported as ir, so the core import line every PR diff carries stays put.
 ir = hacs_issue_registry  # noqa: F811
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -1336,12 +1336,7 @@ def _setup_local_energy_coordinators(
     )
 
 
-# HACS stable-core compat, the boolean config entry returns shim: this,
-# async_unload_entry and async_migrate_entry return bool, and unload calls
-# async_unload_platforms, never async_unload_platforms_or_raise. TEMPORARY:
-# retire once the floor lets async_setup_entry return None and has
-# async_unload_platforms_or_raise.
-async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -> None:
     """Set up Teslemetry config."""
 
     if "token" not in entry.data:
@@ -2051,56 +2046,54 @@ async def _async_refresh_energy_site(energysite: TeslemetryEnergyData) -> None:
         )
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -> None:
     """Unload Teslemetry Config."""
-    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
-    if unloaded:
-        # Release any on-demand Bluetooth link only after platforms unloaded, or the still-loaded entry's backends must keep working.
-        for vehicle in entry.runtime_data.vehicles:
-            if isinstance(vehicle.api, VehicleRouter):
-                # A read queued behind the disconnect would open the link again.
-                if (coordinator := vehicle.charge_on_solar_coordinator) is not None:
-                    await coordinator.async_shutdown()
-                try:
-                    async with asyncio.timeout(BLE_DISCONNECT_TIMEOUT):
-                        try:
-                            async with vehicle.api.turn():
-                                await vehicle.api.primary.disconnect()
-                        except (BleakError, TeslaFleetError, TimeoutError) as err:
-                            # Swallowed so one stuck link cannot block the
-                            # unload, but warn: a leaked BLE connection can
-                            # keep the vehicle awake.
-                            LOGGER.warning(
-                                "Error disconnecting Bluetooth for %s: %s",
-                                vehicle.vin,
-                                err,
-                            )
-                except TimeoutError:
-                    LOGGER.warning(
-                        "Bluetooth disconnect for %s timed out after %ss",
-                        vehicle.vin,
-                        BLE_DISCONNECT_TIMEOUT,
-                    )
-                # Only the running router can observe the key, so its repair ends with it.
-                ir.async_delete_issue(
-                    hass,
-                    DOMAIN,
-                    f"{ISSUE_TYPE_BLE_KEY_REJECTED}_{entry.entry_id}_{vehicle.vin}",
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+    # Release any on-demand Bluetooth link only after platforms unloaded, or the still-loaded entry's backends must keep working.
+    for vehicle in entry.runtime_data.vehicles:
+        if isinstance(vehicle.api, VehicleRouter):
+            # A read queued behind the disconnect would open the link again.
+            if (coordinator := vehicle.charge_on_solar_coordinator) is not None:
+                await coordinator.async_shutdown()
+            try:
+                async with asyncio.timeout(BLE_DISCONNECT_TIMEOUT):
+                    try:
+                        async with vehicle.api.turn():
+                            await vehicle.api.primary.disconnect()
+                    except (BleakError, TeslaFleetError, TimeoutError) as err:
+                        # Swallowed so one stuck link cannot block the
+                        # unload, but warn: a leaked BLE connection can
+                        # keep the vehicle awake.
+                        LOGGER.warning(
+                            "Error disconnecting Bluetooth for %s: %s",
+                            vehicle.vin,
+                            err,
+                        )
+            except TimeoutError:
+                LOGGER.warning(
+                    "Bluetooth disconnect for %s timed out after %ss",
+                    vehicle.vin,
+                    BLE_DISCONNECT_TIMEOUT,
                 )
-    return unloaded
+            # Only the running router can observe the key, so its repair ends with it.
+            ir.async_delete_issue(
+                hass,
+                DOMAIN,
+                f"{ISSUE_TYPE_BLE_KEY_REJECTED}_{entry.entry_id}_{vehicle.vin}",
+            )
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -> None:
     """Remove the stored charge-on-solar settings."""
     await TeslemetryChargeOnSolarStore(hass, entry.entry_id).async_remove()
-    # HACS stable-core compat: the pinned core release cannot tie an issue to a
-    # config entry, so the insufficient credits repair is removed with it here.
+    # Issues saved by earlier builds have no config entry link, so core does not
+    # remove them with the entry.
     ir.async_delete_issue(hass, DOMAIN, insufficient_credits_issue_id(entry))
 
 
 async def async_migrate_entry(
     hass: HomeAssistant, config_entry: TeslemetryConfigEntry
-) -> bool:
+) -> None:
     """Migrate config entry."""
 
     if config_entry.version == 1:
@@ -2126,7 +2119,6 @@ async def async_migrate_entry(
             data=data,
             version=2,
         )
-    return True
 
 
 def create_handle_vehicle_stream(
@@ -2184,20 +2176,14 @@ def async_setup_energy_device(
     ):
         if (part_name := component.get("part_name")) and part_name != "Unknown":
             models.add(part_name)
-    # HACS stable-core compat: DeviceInfo is a TypedDict in the pinned core
-    # release, so its fields are set by key, never as attributes. TEMPORARY:
-    # retire once the floor's device registry has async_get_or_create_device.
     if models:
-        energysite.device["model"] = ", ".join(sorted(models))  # HACS compat
+        energysite.device.model = ", ".join(sorted(models))
 
     if version := data.get("version"):
-        energysite.device["sw_version"] = version  # HACS compat
+        energysite.device.sw_version = version
 
-    # HACS stable-core compat: the pinned core release has no
-    # async_get_or_create_device, so the device info is passed as keywords.
-    # TEMPORARY: retire once it does.
-    device_registry.async_get_or_create(  # HACS compat
-        config_entry_id=entry.entry_id, **energysite.device
+    device_registry.async_get_or_create_from_info(
+        config_entry_id=entry.entry_id, device_info=energysite.device
     )
 
     entry.async_on_unload(
@@ -2233,7 +2219,7 @@ async def async_setup_stream(
             learn_more_url=f"https://teslemetry.com/console/vehicle/{vehicle.vin}/fields",
             severity=ir.IssueSeverity.WARNING,
             translation_key=ISSUE_STREAMING_ALLOWANCE,
-            translation_placeholders={"vehicle": vehicle.device["name"] or vehicle.vin},
+            translation_placeholders={"vehicle": vehicle.device.name or vehicle.vin},
         )
 
     entry.async_on_unload(

@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "minor_version": 3,
+  "key": "repairs.issue_registry",
+  "data": {
+    "issues": [
+      {
+        "config_entry_id": null,
+        "created": "2026-12-30T00:00:00+00:00",
+        "dismissed_version": null,
+        "domain": "teslemetry",
+        "is_persistent": true,
+        "issue_id": "insufficient_credits_01MB23Y7001PSH1BT1W941K15B",
+        "breaks_in_ha_version": null,
+        "data": null,
+        "is_fixable": false,
+        "issue_domain": null,
+        "learn_more_url": "https://teslemetry.com/console/credits",
+        "severity": "error",
+        "translation_key": "insufficient_credits",
+        "translation_placeholders": {
+          "account": "Mock Title",
+          "credits_url": "https://teslemetry.com/console/credits"
+        }
+      }
+    ]
+  }
+}

@@ -161,7 +161,7 @@ class VehicleSubentryFlowHandler(ConfigSubentryFlow):
         }
         vehicle_metadata = entry.runtime_data.metadata_coordinator.data["vehicles"]
         choices = {
-            vehicle.vin: vehicle.device["name"] or vehicle.vin
+            vehicle.vin: vehicle.device.name or vehicle.vin
             for vehicle in entry.runtime_data.vehicles
             if vehicle.vin not in already_added
             # Vehicles without the command protocol (pre-2021 Model S/X) report
@@ -480,10 +480,7 @@ class VehicleSubentryFlowHandler(ConfigSubentryFlow):
 
 def _energy_site_name(energy_data: TeslemetryEnergyData) -> str | None:
     """Return the name of an energy site, if it has one."""
-    # HACS stable-core compat: DeviceInfo is a TypedDict in the pinned core
-    # release, so its fields are read by key, never as attributes. TEMPORARY:
-    # retire once the floor's device registry has async_get_or_create_device.
-    name = energy_data.device.get("name")
+    name = energy_data.device.name
     return name if isinstance(name, str) else None
 
 

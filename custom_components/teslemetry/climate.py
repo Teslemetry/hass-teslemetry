@@ -79,8 +79,8 @@ def _restored_temperature(
     if (value := state.attributes.get(attribute)) is None:
         return None
     # States written before 2026.11 lack temperature_unit; assume the current system unit
-    # HACS stable-core compat: ClimateEntityStateAttribute.TEMPERATURE_UNIT is not in
-    # the pinned core base, so read the attribute by its name.
+    # Read by name: core 2026.12 deprecates
+    # ClimateEntityStateAttribute.TEMPERATURE_UNIT.
     unit = state.attributes.get("temperature_unit", hass.config.units.temperature_unit)
     if unit not in TemperatureConverter.VALID_UNITS:
         return None
