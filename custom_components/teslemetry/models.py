@@ -14,6 +14,8 @@ from tesla_fleet_api.tesla.powerwall import (
     BatteryUnit,
     battery_unit_readings,
     battery_units,
+    component_float,
+    component_serial,
 )
 from tesla_fleet_api.tesla.powerwall.dispatch import (
     DispatchRoute,
@@ -195,30 +197,41 @@ class TeslemetryEnergyData:
     local_config_coordinator: TeslemetryLocalConfigCoordinator | None = None
     # Battery units by DIN, or by serial number for an expansion; None until matched.
     local_battery_units: dict[str, BatteryUnit] | None = None
+    # Serial number of each battery row, and whether the row reports a capacity.
+    local_battery_rows: list[tuple[str | None, bool]] | None = None
 
     def match_battery_units(self) -> dict[str, BatteryUnit] | None:
-        """Return the battery units of a paired site, matched once the gateway answered.
+        """Return the battery units of a paired site, or None until they are known.
 
-        The status and components documents refresh on different intervals, so
-        the units are matched once, when both have answered.
+        The gateway can answer before it lists its Powerwalls or their battery
+        readings, and the last known units are kept through such an answer.
         """
         status = self.local_status_coordinator
         components = self.local_components_coordinator
         if TYPE_CHECKING:
             assert status
             assert components
-        if (
-            self.local_battery_units is None
-            and status.last_update_success
-            and components.last_update_success
+        if not status.data or not components.last_update_success:
+            return self.local_battery_units
+        data = components.data
+        rows = [
+            (
+                component_serial(data, slot),
+                (component_float(data, "bms", "BMS_nominalFullPackEnergy", slot) or 0)
+                > 0,
+            )
+            for slot in range(len(data.get("components", {}).get("bms") or []))
+        ]
+        # The library logs a warning on every match that drops a phantom battery.
+        if self.local_battery_units is not None and rows == self.local_battery_rows:
+            return self.local_battery_units
+        units = battery_units({}, status.data, data)
+        if any(unit.din for unit in units) and any(
+            has_energy for _, has_energy in rows
         ):
-            # The leader does not report its followers, so a follower usually
-            # has no readings and is left out rather than kept as an empty device.
+            self.local_battery_rows = rows
             self.local_battery_units = {
-                unit_id: unit
-                for unit in battery_units({}, status.data, components.data)
-                if (unit_id := unit.unit_id)
-                and (unit.role != "follower" or _has_readings(components.data, unit))
+                unit_id: unit for unit in units if (unit_id := unit.unit_id)
             }
         return self.local_battery_units
 
@@ -251,7 +264,7 @@ class TeslemetryEnergyData:
         )
 
 
-def _has_readings(components: dict[str, Any], unit: BatteryUnit) -> bool:
+def has_readings(components: dict[str, Any], unit: BatteryUnit) -> bool:
     """Return whether the local components payload has any reading of a battery unit."""
     readings = battery_unit_readings(components, unit)
     return any(
