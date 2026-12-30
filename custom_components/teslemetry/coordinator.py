@@ -84,7 +84,9 @@ def _get_retry_after(e: TeslaFleetError) -> float:
 VEHICLE_WAIT = timedelta(minutes=15)
 METADATA_INTERVAL = timedelta(hours=1)
 CHARGING_HISTORY_INTERVAL = timedelta(hours=6)
-ENERGY_SITE_RETRY_INTERVAL = timedelta(minutes=10)
+# Matches Home Assistant's own setup retry: the wait doubles up to the maximum.
+ENERGY_SITE_RETRY_MIN = timedelta(seconds=5)
+ENERGY_SITE_RETRY_MAX = timedelta(minutes=10)
 # Longer than the 15 idle minutes a car needs to fall asleep, so the reads alone
 # do not keep an idle car awake.
 CHARGE_ON_SOLAR_INTERVAL = timedelta(minutes=20)
@@ -837,7 +839,11 @@ class TeslemetryEnergySiteInfoCoordinator(DataUpdateCoordinator[dict[str, Any]])
 
 
 class TeslemetryEnergySiteRetryCoordinator(DataUpdateCoordinator[None]):
-    """Class to retry the setup reads of an energy site that failed them."""
+    """Class to retry the setup reads of an energy site that failed them.
+
+    It has no update interval, as Home Assistant never schedules one for an entry
+    with polling turned off; setup times the retries instead.
+    """
 
     config_entry: TeslemetryConfigEntry
 
@@ -853,7 +859,6 @@ class TeslemetryEnergySiteRetryCoordinator(DataUpdateCoordinator[None]):
             LOGGER,
             config_entry=config_entry,
             name=f"Teslemetry Energy Site {api.energy_site_id} Retry",
-            update_interval=ENERGY_SITE_RETRY_INTERVAL,
         )
         self.api = api
 

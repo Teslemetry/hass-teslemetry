@@ -85,7 +85,7 @@ from custom_components.teslemetry.coordinator import (
     ENERGY_LIVE_INTERVAL,
     ENERGY_LIVE_LOCAL_FAILURE_THRESHOLD,
     ENERGY_LIVE_STREAM_TIMEOUT,
-    ENERGY_SITE_RETRY_INTERVAL,
+    ENERGY_SITE_RETRY_MIN,
     METADATA_INTERVAL,
 )
 from custom_components.teslemetry.helpers import (
@@ -438,7 +438,7 @@ async def test_one_energy_site_failing(
         # Only the failing site is read again, and nothing is reloaded for it.
         reads.clear()
         mock_products.reset_mock()
-        freezer.tick(ENERGY_SITE_RETRY_INTERVAL)
+        freezer.tick(ENERGY_SITE_RETRY_MIN)
         async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
         assert (failing_read, SITE_ID) in reads
@@ -447,12 +447,65 @@ async def test_one_energy_site_failing(
         assert hass.states.get(LIVE_STATUS_ENTITY_ID).state == STATE_UNAVAILABLE
 
         failing = False
-        freezer.tick(ENERGY_SITE_RETRY_INTERVAL)
+        freezer.tick(ENERGY_SITE_RETRY_MIN * 2)
         async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
 
         assert entry.state is ConfigEntryState.LOADED
         assert hass.states.get(LIVE_STATUS_ENTITY_ID).state == "5.06"
+
+
+@pytest.mark.parametrize("polling_disabled", [False, True])
+async def test_energy_site_retry_backoff(
+    hass: HomeAssistant,
+    mock_site_info: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+    polling_disabled: bool,
+) -> None:
+    """Test the retry starts at 5 seconds and slows to 10 minutes, polling on or off."""
+    entry = mock_config_entry()
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(entry, pref_disable_polling=polling_disabled)
+    mock_site_info.side_effect = BadGateway
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+
+    async def wait(seconds: int) -> None:
+        freezer.tick(seconds)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    for delay in (5, 10, 20, 40, 80, 160, 320, 600, 600):
+        mock_site_info.reset_mock()
+        await wait(delay - 1)
+        mock_site_info.assert_not_called()
+        await wait(1)
+        mock_site_info.assert_called_once()
+
+    mock_site_info.side_effect = None
+    await wait(600)
+    assert hass.states.get(LIVE_STATUS_ENTITY_ID).state == "5.06"
+
+
+async def test_energy_site_retry_stops_on_unload(
+    hass: HomeAssistant,
+    mock_site_info: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a read that succeeds after the entry is unloaded does not load it again."""
+    mock_site_info.side_effect = BadGateway
+    entry = await setup_platform(hass)
+
+    async def unload_during_read() -> JsonObjectType:
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        return deepcopy(SITE_INFO)
+
+    mock_site_info.side_effect = unload_during_read
+    freezer.tick(ENERGY_SITE_RETRY_MIN)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.state is ConfigEntryState.NOT_LOADED
 
 
 async def test_energy_site_retry_starts_reauth(
@@ -467,7 +520,7 @@ async def test_energy_site_retry_starts_reauth(
     assert not _reauth_started(hass)
 
     mock_site_info.side_effect = LoginRequired
-    freezer.tick(ENERGY_SITE_RETRY_INTERVAL)
+    freezer.tick(ENERGY_SITE_RETRY_MIN)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 

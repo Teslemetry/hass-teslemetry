@@ -67,7 +67,7 @@ from homeassistant.const import (
     CONF_PASSWORD,
     Platform,
 )
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, HassJob, HomeAssistant, callback
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryNotReady,
@@ -121,7 +121,8 @@ from .const import (
     TeslemetryState,
 )
 from .coordinator import (
-    ENERGY_SITE_RETRY_INTERVAL,
+    ENERGY_SITE_RETRY_MAX,
+    ENERGY_SITE_RETRY_MIN,
     TeslemetryChargeOnSolarCoordinator,
     TeslemetryChargingHistoryCoordinator,
     TeslemetryEnergyHistoryCoordinator,
@@ -2084,9 +2085,8 @@ async def _async_first_refresh(
         raise next(err for _, err in failed_sites.values())
     for site_id, (_, err) in failed_sites.items():
         LOGGER.warning(
-            "Loading without energy site %s, which will be retried every %s minutes: %s",
+            "Loading without energy site %s, which will be retried until it can be read: %s",
             site_id,
-            int(ENERGY_SITE_RETRY_INTERVAL.total_seconds() // 60),
             err,
         )
     return loaded
@@ -2116,17 +2116,41 @@ def _setup_energy_site_retries(
 
     def _setup_retry(site: EnergySite) -> None:
         coordinator = TeslemetryEnergySiteRetryCoordinator(hass, entry, site)
+        delay = ENERGY_SITE_RETRY_MIN
+        cancel_retry: CALLBACK_TYPE | None = None
 
-        @callback
-        def _handle_update() -> None:
+        async def _async_retry(_now: datetime) -> None:
+            nonlocal delay
+            await coordinator.async_refresh()
+            # Unloading does not stop a read already in flight.
+            if cancel_retry is None:
+                return
             if coordinator.last_update_success:
                 LOGGER.info(
                     "Energy site %s can be read again, reloading integration",
                     site.energy_site_id,
                 )
                 hass.config_entries.async_schedule_reload(entry.entry_id)
+                return
+            delay = min(delay * 2, ENERGY_SITE_RETRY_MAX)
+            _schedule_retry()
 
-        entry.async_on_unload(coordinator.async_add_listener(_handle_update))
+        @callback
+        def _schedule_retry() -> None:
+            nonlocal cancel_retry
+            cancel_retry = async_call_later(
+                hass, delay, HassJob(_async_retry, cancel_on_shutdown=True)
+            )
+
+        @callback
+        def _stop_retry() -> None:
+            nonlocal cancel_retry
+            if cancel_retry is not None:
+                cancel_retry()
+                cancel_retry = None
+
+        _schedule_retry()
+        entry.async_on_unload(_stop_retry)
 
     for site, _ in failed_sites.values():
         _setup_retry(site)
