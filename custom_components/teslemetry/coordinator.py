@@ -84,6 +84,7 @@ def _get_retry_after(e: TeslaFleetError) -> float:
 VEHICLE_WAIT = timedelta(minutes=15)
 METADATA_INTERVAL = timedelta(hours=1)
 CHARGING_HISTORY_INTERVAL = timedelta(hours=6)
+ENERGY_SITE_RETRY_INTERVAL = timedelta(minutes=10)
 # Longer than the 15 idle minutes a car needs to fall asleep, so the reads alone
 # do not keep an idle car awake.
 CHARGE_ON_SOLAR_INTERVAL = timedelta(minutes=20)
@@ -833,6 +834,43 @@ class TeslemetryEnergySiteInfoCoordinator(DataUpdateCoordinator[dict[str, Any]])
             ) from e
 
         return self._ingest_site_info(data)
+
+
+class TeslemetryEnergySiteRetryCoordinator(DataUpdateCoordinator[None]):
+    """Class to retry the setup reads of an energy site that failed them."""
+
+    config_entry: TeslemetryConfigEntry
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: TeslemetryConfigEntry,
+        api: EnergySite,
+    ) -> None:
+        """Initialize the energy site retry coordinator."""
+        super().__init__(
+            hass,
+            LOGGER,
+            config_entry=config_entry,
+            name=f"Teslemetry Energy Site {api.energy_site_id} Retry",
+            update_interval=ENERGY_SITE_RETRY_INTERVAL,
+        )
+        self.api = api
+
+    @override
+    async def _async_update_data(self) -> None:
+        """Make both reads setup needs, so a reload does not fail on the other."""
+        try:
+            for read in (self.api.site_info, self.api.live_status):
+                await async_call_with_token_refresh(self.hass, self.config_entry, read)
+        except (InvalidToken, SubscriptionRequired, LoginRequired) as e:
+            raise ConfigEntryAuthFailed from e
+        except TeslaFleetError as e:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="update_failed",
+                translation_placeholders={"message": e.message},
+            ) from e
 
 
 class TeslemetryStreamTotalsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
