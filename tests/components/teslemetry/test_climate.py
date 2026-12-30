@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, _Call, call, patch
 import pytest
 from pytest_homeassistant.common import mock_restore_cache_with_extra_data
 from syrupy.assertion import SnapshotAssertion
+from syrupy.filters import props
 from tesla_fleet_api.const import CabinOverheatProtectionTemp
 from tesla_fleet_api.exceptions import InvalidCommand
 from teslemetry_stream import Signal
@@ -54,6 +55,30 @@ from .const import (
 VIN = "LRW3F7EK4NC700000"
 
 
+@pytest.fixture
+def snapshot(snapshot: SnapshotAssertion) -> SnapshotAssertion:
+    """Leave temperature_unit out of snapshots.
+
+    Home Assistant releases disagree on whether it is a state or a capability
+    attribute, so tests assert its value with assert_celsius instead.
+    """
+    return snapshot.with_defaults(exclude=props("temperature_unit"))
+
+
+def assert_celsius(hass: HomeAssistant, *entity_ids: str) -> None:
+    """Assert the climate entities report Celsius."""
+    for entity_id in entity_ids:
+        state = hass.states.get(entity_id)
+        assert state.attributes["temperature_unit"] == UnitOfTemperature.CELSIUS
+
+
+RESTORED_ENTITIES = (
+    "climate.test_climate",
+    "climate.test_cabin_overheat_protection",
+)
+CLIMATE_ENTITIES = (*RESTORED_ENTITIES, "climate.test_passenger_climate")
+
+
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_climate(
     hass: HomeAssistant,
@@ -66,6 +91,7 @@ async def test_climate(
     entry = await setup_platform(hass, [Platform.CLIMATE])
 
     assert_entities(hass, entry.entry_id, entity_registry, snapshot)
+    assert_celsius(hass, *CLIMATE_ENTITIES)
 
     entity_id = "climate.test_climate"
 
@@ -256,6 +282,7 @@ async def test_climate_alt(
     mock_vehicle_data.return_value = VEHICLE_DATA_ALT
     entry = await setup_platform(hass, [Platform.CLIMATE])
     assert_entities(hass, entry.entry_id, entity_registry, snapshot)
+    assert_celsius(hass, *CLIMATE_ENTITIES)
 
 
 async def test_climate_state_unknown(
@@ -453,15 +480,14 @@ async def test_select_streaming(
     assert hass.states.get("climate.test_climate") == snapshot(
         name="climate.test_climate LHD"
     )
+    assert_celsius(hass, "climate.test_climate")
 
     await reload_platform(hass, entry, [Platform.CLIMATE])
 
     # Assert the entities restored their values
-    for entity_id in (
-        "climate.test_climate",
-        "climate.test_cabin_overheat_protection",
-    ):
+    for entity_id in RESTORED_ENTITIES:
         assert hass.states.get(entity_id) == snapshot(name=entity_id)
+    assert_celsius(hass, *RESTORED_ENTITIES)
 
 
 @pytest.mark.parametrize(

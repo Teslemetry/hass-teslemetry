@@ -1,28 +1,17 @@
-name: Report an issue with Home Assistant Core
-description: Report an issue with Home Assistant Core.
+name: Report a problem with Teslemetry
+description: Something in the Teslemetry integration is not working.
 body:
   - type: markdown
     attributes:
       value: |
-        This issue form is for reporting bugs only!
-
-        Please read our [issue reporting guide][reporting-issues] before submitting a report.
-
-        If you have a feature or enhancement request, please [request them here instead][fr].
-
-        [fr]: https://github.com/orgs/home-assistant/discussions
-        [reporting-issues]: https://www.home-assistant.io/help/reporting_issues/
+        This form is for reporting problems. For a feature request, [open a blank issue](https://github.com/Teslemetry/hass-teslemetry/issues/new).
   - type: textarea
     id: problem
     validations:
       required: true
     attributes:
       label: The problem
-      description: >-
-        Describe the issue you are experiencing here, to communicate to the
-        maintainers. Tell us what you were trying to do and what happened.
-
-        Provide a clear and concise description of what the problem is.
+      description: What were you trying to do, and what happened?
   - type: markdown
     attributes:
       value: |
@@ -32,19 +21,23 @@ body:
     validations:
       required: true
     attributes:
-      label: What version of Home Assistant Core has the issue?
-      placeholder: core-
+      label: Which Teslemetry version are you using?
+      placeholder: "2026.12.30"
+      description: Shown for Teslemetry in the Home Assistant Marketplace.
+  - type: input
+    id: home_assistant_version
+    validations:
+      required: true
+    attributes:
+      label: Which Home Assistant version are you using?
+      placeholder: "2026.12.4"
       description: >
-        Can be found in: [Settings ⇒ System ⇒ Repairs ⇒ Three Dots in Upper Right ⇒ System information](https://my.home-assistant.io/redirect/system_health/).
-
-        [![Open your Home Assistant instance and show the system information.](https://my.home-assistant.io/badges/system_health.svg)](https://my.home-assistant.io/redirect/system_health/)
+        Shown in [Settings ⇒ About](https://my.home-assistant.io/redirect/info/).
   - type: input
     id: last_working_version
     attributes:
-      label: What was the last working version of Home Assistant Core?
-      placeholder: core-
-      description: >
-        If known, otherwise leave blank.
+      label: What was the last Teslemetry version that worked?
+      description: If known, otherwise leave blank.
   - type: dropdown
     id: installation_type
     validations:
@@ -52,64 +45,38 @@ body:
     attributes:
       label: What type of installation are you running?
       description: >
-        Can be found in: [Settings ⇒ System ⇒ Repairs ⇒ Three Dots in Upper Right ⇒ System information](https://my.home-assistant.io/redirect/system_health/).
-
-        [![Open your Home Assistant instance and show the system information.](https://my.home-assistant.io/badges/system_health.svg)](https://my.home-assistant.io/redirect/system_health/)
+        Shown in the [system information](https://my.home-assistant.io/redirect/system_health/).
       options:
         - Home Assistant OS
         - Home Assistant Container
         - Home Assistant Supervised
         - Home Assistant Core
-  - type: input
-    id: integration_name
-    attributes:
-      label: Integration causing the issue
-      description: >
-        The name of the integration, for example Automation or Philips Hue.
-  - type: input
-    id: integration_link
-    attributes:
-      label: Link to integration documentation on our website
-      placeholder: "https://www.home-assistant.io/integrations/..."
-      description: |
-        Providing a link [to the documentation][docs] helps us categorize the issue and might speed up the
-        investigation by automatically informing a contributor, while also providing a useful reference for others.
-
-        [docs]: https://www.home-assistant.io/integrations
-
   - type: markdown
     attributes:
       value: |
-        # Details
+        ## Details
   - type: textarea
     id: diagnostics
     attributes:
       label: Diagnostics information
-      placeholder: "drag-and-drop the diagnostics data file here (do not copy-and-paste the content)"
+      placeholder: Drag and drop the diagnostics file here, do not paste its content.
       description: >-
-        Many integrations provide the ability to [download diagnostic data](https://www.home-assistant.io/docs/configuration/troubleshooting/#debug-logs-and-diagnostics).
-
-        **It would really help if you could download the diagnostics data for the device you are having issues with,
-        and <ins>drag-and-drop that file into the textbox below.</ins>**
-
-        It generally allows pinpointing defects and thus resolving issues faster.
+        [Download the diagnostics](https://www.home-assistant.io/docs/configuration/troubleshooting/#download-diagnostics)
+        for Teslemetry, or for the device with the problem, and attach the file.
+        It usually gets the problem fixed faster.
   - type: textarea
     id: configuration
     attributes:
       label: Example YAML snippet
-      description: |
-        If applicable, please provide an example piece of YAML that can help reproduce this problem.
-        This can be from an automation, script, scene or configuration.
+      description: If an automation, script or other YAML shows the problem, paste it here.
       render: yaml
   - type: textarea
     id: logs
     attributes:
-      label: Anything in the logs that might be useful for us?
-      description: For example, error message, or stack traces.
-      render: txt
+      label: Anything in the logs that might be useful?
+      description: For example, error messages or stack traces.
+      render: text
   - type: textarea
     id: additional_information
     attributes:
       label: Additional information
-      description: >
-        If you have any additional information for us, use the field below.

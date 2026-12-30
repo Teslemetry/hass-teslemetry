@@ -42,7 +42,7 @@
     "charge_on_solar": {
       "feedback_url": "https://community.home-assistant.io",
       "learn_more_url": "https://www.home-assistant.io/integrations/teslemetry",
-      "report_issue_url": "https://github.com/home-assistant/core/issues/new?template=bug_report.yml&integration_link=https://www.home-assistant.io/integrations/teslemetry&integration_name=Teslemetry"
+      "report_issue_url": "https://github.com/Teslemetry/hass-teslemetry/issues/new?template=bug_report.yml"
     },
     "roadster_vacuum": {}
   },
