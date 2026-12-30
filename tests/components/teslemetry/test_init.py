@@ -24,6 +24,7 @@ from pytest_homeassistant.common import (
     MockConfigEntry,
     async_capture_events,
     async_fire_time_changed,
+    load_json_object_fixture,
 )
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from syrupy.assertion import SnapshotAssertion
@@ -1382,9 +1383,11 @@ async def _async_raise_credits_issue(
             {ATTR_ENTITY_ID: ["button.test_flash_lights"]},
             blocking=True,
         )
-    assert issue_registry.async_get_issue(
+    issue = issue_registry.async_get_issue(
         DOMAIN, f"insufficient_credits_{entry.entry_id}"
     )
+    assert issue is not None
+    assert issue.config_entry_id == entry.entry_id
     return entry.entry_id
 
 
@@ -1489,6 +1492,55 @@ async def test_insufficient_credits_kept_on_reload_deleted_on_remove(
 
     assert await hass.config_entries.async_remove(entry_id)
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_unlinked_credits_repair_deleted_on_remove(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Removing an entry deletes the credits repair an earlier build saved for it.
+
+    HA-13: that repair has no config entry link, so core leaves it behind.
+    The stored registry is as such a build wrote it.
+    """
+    stored = load_json_object_fixture("issue_registry_unlinked_credits.json", DOMAIN)
+    # The test harness skips the registry's migration, which adds this from 1.4
+    stored["data"]["issues"][0].setdefault("config_subentry_id", None)
+    hass_storage[ir.STORAGE_KEY] = stored
+    await ir.async_load(hass)
+    issue_id = stored["data"]["issues"][0]["issue_id"]
+    mock_entry = mock_config_entry()
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        entry_id=issue_id.removeprefix("insufficient_credits_"),
+        version=mock_entry.version,
+        unique_id=mock_entry.unique_id,
+        data=dict(mock_entry.data),
+    )
+    entry.add_to_hass(hass)
+    with patch("custom_components.teslemetry.PLATFORMS", []):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    issue = issue_registry.async_get_issue(DOMAIN, issue_id)
+    assert issue is not None
+    assert issue.config_entry_id is None
+
+    assert await hass.config_entries.async_remove(entry.entry_id)
+
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_failed_platform_unload_fails_the_entry(hass: HomeAssistant) -> None:
+    """HA-13: a platform that will not unload leaves the entry failed, not unloaded."""
+    entry = await setup_platform(hass, [Platform.SENSOR])
+
+    with patch.object(
+        hass.config_entries, "async_unload_platforms", return_value=False
+    ):
+        assert not await hass.config_entries.async_unload(entry.entry_id)
+
+    assert entry.state is ConfigEntryState.FAILED_UNLOAD
 
 
 def _oauth_session(hass: HomeAssistant, entry: MockConfigEntry) -> OAuth2Session:
@@ -1931,8 +1983,7 @@ async def test_local_control_failure_falls_back_to_cloud(
         "site": "Energy Site",
         "key_file": "tesla_powerwall.key",
     }
-    # HACS stable-core compat: the pinned core release cannot tie an issue to a
-    # config entry or subentry.
+    assert issue.config_entry_id == entry.entry_id
 
 
 @pytest.mark.parametrize(
