@@ -176,8 +176,8 @@ _VEHICLE_ISSUE_ID_PATTERN = re.compile(
     f"({'|'.join(map(re.escape, VEHICLE_ISSUE_LEARN_MORE))})_"
 )
 
-# HACS compat: issue helpers for the pinned core release. Rebound here,
-# not imported as ir, so the core import line every PR diff carries stays put.
+# HACS stable-core compat: issue helpers for the pinned core release. Rebound
+# here, not imported as ir, so the core import line every PR diff carries stays put.
 ir = hacs_issue_registry  # noqa: F811
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
