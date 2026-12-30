@@ -636,6 +636,7 @@
         }),
         'entities': dict({
           'binary_sensor.test_charge_cable': 'enabled',
+          'binary_sensor.test_charging': 'enabled',
           'binary_sensor.test_front_driver_door': 'enabled',
           'binary_sensor.test_front_driver_window': 'enabled',
           'binary_sensor.test_front_passenger_door': 'enabled',
