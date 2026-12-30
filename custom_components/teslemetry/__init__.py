@@ -153,6 +153,7 @@ from .models import (
     TeslemetryEnergyData,
     TeslemetryRoadsterData,
     TeslemetryVehicleData,
+    has_readings,
 )
 from .services import async_setup_services
 
@@ -2153,12 +2154,26 @@ def _async_local_battery_unit_devices(
     device_registry: dr.DeviceRegistry,
 ) -> set[tuple[str, str]]:
     """Return the device identifiers of the battery units of a paired site."""
-    if energysite.local_components_coordinator is None:
+    if energysite.subentry_id is None:
         return set()
     prefix = f"{energysite.id}-"
-    if (units := energysite.match_battery_units()) is not None:
-        return {(DOMAIN, f"{prefix}{unit_id}") for unit_id in units}
-    # Keep the battery unit devices of a gateway unreachable at startup.
+    if (components := energysite.local_components_coordinator) is not None and (
+        units := energysite.match_battery_units()
+    ) is not None:
+        # The leader does not report its followers, so a follower usually has no
+        # readings and is left out rather than kept as an empty device.
+        unit_ids = {
+            unit_id
+            for unit_id, unit in units.items()
+            if unit.role != "follower" or has_readings(components.data, unit)
+        }
+        # An expansion without a capacity reading is not matched, but its serial
+        # number shows that it is still installed.
+        serials = {
+            serial for serial, _ in energysite.local_battery_rows or () if serial
+        }
+        return {(DOMAIN, f"{prefix}{unit_id}") for unit_id in unit_ids | serials}
+    # A paired site keeps its battery units while they cannot be read.
     return {
         identifier
         for device_entry in dr.async_entries_for_config_entry(

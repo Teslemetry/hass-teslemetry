@@ -51,7 +51,7 @@ from homeassistant.const import (
     UnitOfTemperature,
     UnitOfTime,
 )
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
@@ -2177,21 +2177,22 @@ async def async_setup_entry(
         or description.value_fn(config_coordinator.data) is not None
     )
 
+    # A paired site keeps its subentry while its gateway is unreachable.
+    unpaired_unique_ids = {
+        f"{energysite.id}-{description.key}"
+        for energysite in entry.runtime_data.energysites
+        if energysite.subentry_id is None
+        for description in ENERGY_LOCAL_CONFIG_DESCRIPTIONS
+    }
+    entity_registry = er.async_get(hass)
+    # Another account's entry can own the sensors of a site they share.
+    for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id):
+        if entity.domain == Platform.SENSOR and entity.unique_id in unpaired_unique_ids:
+            entity_registry.async_remove(entity.entity_id)
+
     for energysite in entry.runtime_data.energysites:
-        if (coordinator := energysite.local_components_coordinator) is None:
-            continue
-        if energysite.match_battery_units() is not None:
-            async_add_entities(
-                _local_unit_sensors(energysite),
-                config_subentry_id=energysite.subentry_id,
-            )
-            continue
-        # The gateway was unreachable at startup, so add the units once it answers.
-        entry.async_on_unload(
-            coordinator.async_add_listener(
-                partial(_async_add_local_unit_sensors, energysite, async_add_entities)
-            )
-        )
+        if energysite.local_components_coordinator is not None:
+            _async_add_local_unit_sensors(entry, energysite, async_add_entities)
 
     if entry.runtime_data.stream is not None:
         entities.extend(
@@ -2586,36 +2587,65 @@ class TeslemetryEnergyLocalSensorEntity(
         return self.entity_description.value_fn(self.coordinator.data)
 
 
-def _local_unit_sensors(
-    energysite: TeslemetryEnergyData,
-) -> list[TeslemetryEnergyLocalUnitSensorEntity]:
-    """Return the sensors of the matched battery units of a paired site."""
-    coordinator = energysite.local_components_coordinator
-    if TYPE_CHECKING:
-        assert coordinator
-        assert energysite.local_battery_units is not None
-    return [
-        TeslemetryEnergyLocalUnitSensorEntity(energysite, unit_id, unit, description)
-        for unit_id, unit in energysite.local_battery_units.items()
-        for description in (
-            *ENERGY_LOCAL_UNIT_DESCRIPTIONS,
-            *(ENERGY_LOCAL_FOLLOWER_DESCRIPTIONS if unit.role == "follower" else ()),
-        )
-        if description.value_fn(battery_unit_readings(coordinator.data, unit))
-        is not None
-    ]
-
-
 @callback
 def _async_add_local_unit_sensors(
+    entry: TeslemetryConfigEntry,
     energysite: TeslemetryEnergyData,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Add the battery unit sensors on the first answer from the local gateway."""
-    if energysite.local_battery_units is None and energysite.match_battery_units():
-        async_add_entities(
-            _local_unit_sensors(energysite), config_subentry_id=energysite.subentry_id
-        )
+    """Add the sensors of each battery unit as the local gateway reports them."""
+    status = energysite.local_status_coordinator
+    components = energysite.local_components_coordinator
+    if TYPE_CHECKING:
+        assert status
+        assert components
+    added: set[tuple[str, str]] = set()
+    unsubscribes: list[CALLBACK_TYPE] = []
+
+    @callback
+    def stop_status_polling() -> None:
+        while unsubscribes:
+            unsubscribes.pop()()
+
+    @callback
+    def add_sensors() -> None:
+        if (
+            not components.last_update_success
+            or (units := energysite.match_battery_units()) is None
+        ):
+            return
+        stop_status_polling()
+        sensors: list[TeslemetryEnergyLocalUnitSensorEntity] = []
+        for unit_id, unit in units.items():
+            readings = battery_unit_readings(components.data, unit)
+            for description in (
+                *ENERGY_LOCAL_UNIT_DESCRIPTIONS,
+                *(
+                    ENERGY_LOCAL_FOLLOWER_DESCRIPTIONS
+                    if unit.role == "follower"
+                    else ()
+                ),
+            ):
+                key = (unit_id, description.key)
+                if key not in added and description.value_fn(readings) is not None:
+                    added.add(key)
+                    sensors.append(
+                        TeslemetryEnergyLocalUnitSensorEntity(
+                            energysite, unit_id, unit, description
+                        )
+                    )
+        if sensors:
+            async_add_entities(sensors, config_subentry_id=energysite.subentry_id)
+
+    # Listeners run in the order they were added, so this one goes before the
+    # sensors' own: they must read a new order of units only once it is matched.
+    entry.async_on_unload(components.async_add_listener(add_sensors))
+    add_sensors()
+    if energysite.local_battery_units is None:
+        # A coordinator only polls while it has listeners, and every status entity
+        # can be disabled.
+        unsubscribes.append(status.async_add_listener(add_sensors))
+        entry.async_on_unload(stop_status_polling)
 
 
 class TeslemetryEnergyLocalUnitSensorEntity(
@@ -2634,14 +2664,20 @@ class TeslemetryEnergyLocalUnitSensorEntity(
     ) -> None:
         """Initialize the sensor."""
         self.entity_description = description
+        self._energysite = data
+        self._unit_id = unit_id
         super().__init__(data, unit_id, unit, description.key)
 
     @property
     @override
     def native_value(self) -> StateType:
         """Return the state of the sensor."""
+        # A unit's position in the gateway's lists can change when a battery is added.
+        units = self._energysite.local_battery_units
+        if units is None or (unit := units.get(self._unit_id)) is None:
+            return None
         return self.entity_description.value_fn(
-            battery_unit_readings(self.coordinator.data, self.unit)
+            battery_unit_readings(self.coordinator.data, unit)
         )
 
 
