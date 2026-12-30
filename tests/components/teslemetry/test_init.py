@@ -1501,7 +1501,7 @@ async def test_unlinked_credits_repair_deleted_on_remove(
 ) -> None:
     """Removing an entry deletes the credits repair an earlier build saved for it.
 
-    HA-13: that repair has no config entry link, so core leaves it behind.
+    That repair has no config entry link, so core leaves it behind.
     The stored registry is as such a build wrote it.
     """
     stored = load_json_object_fixture("issue_registry_unlinked_credits.json", DOMAIN)
@@ -1532,7 +1532,7 @@ async def test_unlinked_credits_repair_deleted_on_remove(
 
 
 async def test_failed_platform_unload_fails_the_entry(hass: HomeAssistant) -> None:
-    """HA-13: a platform that will not unload leaves the entry failed, not unloaded."""
+    """A platform that will not unload leaves the entry failed, not unloaded."""
     entry = await setup_platform(hass, [Platform.SENSOR])
 
     with patch.object(

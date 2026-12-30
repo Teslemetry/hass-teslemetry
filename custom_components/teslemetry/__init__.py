@@ -2219,7 +2219,7 @@ async def async_setup_stream(
             learn_more_url=f"https://teslemetry.com/console/vehicle/{vehicle.vin}/fields",
             severity=ir.IssueSeverity.WARNING,
             translation_key=ISSUE_STREAMING_ALLOWANCE,
-            translation_placeholders={"vehicle": vehicle.device["name"] or vehicle.vin},
+            translation_placeholders={"vehicle": vehicle.device.name or vehicle.vin},
         )
 
     entry.async_on_unload(

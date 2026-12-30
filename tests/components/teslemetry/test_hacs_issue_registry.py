@@ -10,7 +10,7 @@ from homeassistant.helpers import issue_registry as ir
 
 
 def test_core_names_pass_through() -> None:
-    """HA-13: names the module does not define, refreshes included, are core's own."""
+    """Names the module does not define, refreshes included, are core's own."""
     assert hacs_issue_registry.IssueSeverity is ir.IssueSeverity
     assert hacs_issue_registry.async_refresh_issues is ir.async_refresh_issues
     assert hacs_issue_registry.async_keep_issue is ir.async_keep_issue
@@ -20,7 +20,7 @@ def test_core_names_pass_through() -> None:
 async def test_create_issue_with_subentry(
     hass: HomeAssistant, issue_registry: ir.IssueRegistry
 ) -> None:
-    """HA-13: an issue of a subentry is created on a core with or without the link.
+    """An issue of a subentry is created on a core with or without the link.
 
     Core 2026.11 takes no ``config_subentry_id``, so passing it through would raise.
     """

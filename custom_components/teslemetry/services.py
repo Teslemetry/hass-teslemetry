@@ -211,7 +211,7 @@ async def async_send_battery_command(
             and cause.data.get("error") == ENERGY_REMOTE_ACCESS_DISABLED
         ):
             raise
-        placeholders = {"site": site.device["name"]}
+        placeholders = {"site": site.device.name}
         ir.async_create_issue(
             hass,
             DOMAIN,
