@@ -14,7 +14,7 @@
 
 ## Installation
 
-Requires Home Assistant 2026.11 or later, which has the Home Assistant Marketplace built in.
+Teslemetry installs through the Home Assistant Marketplace, which is built in.
 
 [![Open your Home Assistant instance and open a repository inside the Home Assistant Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Teslemetry&repository=hass-teslemetry&category=Integration)
 
@@ -54,7 +54,7 @@ The template expects the sensor in kW, its default unit. If you changed the unit
 
 ## Diagnostic log shipping (opt-in)
 
-This build can ship this integration's logs to Teslemetry's ClickStack so
+This build can ship this integration's logs to Teslemetry so
 command/connection issues can be diagnosed without you pasting log files.
 
 - **Off by default.** Only the integration's **Share logs with Teslemetry** option

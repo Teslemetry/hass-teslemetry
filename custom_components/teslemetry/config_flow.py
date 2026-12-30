@@ -113,7 +113,7 @@ class TeslemetryOptionsFlowHandler(OptionsFlow):
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Manage the durable ClickStack log shipping opt-in."""
+        """Manage the durable Teslemetry log shipping opt-in."""
         if user_input is not None:
             return self.async_create_entry(data=user_input)
 

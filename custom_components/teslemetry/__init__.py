@@ -1266,7 +1266,7 @@ def beta_migration_fix(hass: HomeAssistant, entry: TeslemetryConfigEntry) -> Non
 def _async_setup_option_reload(
     hass: HomeAssistant, entry: TeslemetryConfigEntry, ship_logs: bool
 ) -> None:
-    """Reload only when the ClickStack log-shipping option changes (HACS-only).
+    """Reload only when the Teslemetry log-shipping option changes (HACS-only).
 
     An entry update fires for any change (a token refresh, a subentry add or
     remove); reloading on every one stacks redundant reloads. Only a change to
@@ -1359,7 +1359,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -
     # reparenting, which empties the holders that still owned records.
     hacs_remove_empty_holder_subentries(hass, entry)
 
-    # Opt-in ClickStack log shipping (HACS-only). The uid is already known
+    # Opt-in Teslemetry log shipping (HACS-only). The uid is already known
     # from config flow (entry.unique_id). Shipping is authorized solely by
     # the durable per-entry option, which survives restarts, checked
     # per-record in logship.py.

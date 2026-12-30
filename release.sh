@@ -96,47 +96,11 @@ skip_if_unchanged() {
   info "integration differs from $last"
 }
 
-# A config subentry type declared in const.py with no translations ships as a
-# bare, unlabelled "+" button, and no test checks it.
-subentry_translations_gate() {
-  log "Gate: declared config subentry types carry translations"
-  local type file
-  # shellcheck disable=SC2013  # type names have no spaces
-  for type in $(sed -n 's/^SUBENTRY_TYPE_[A-Z0-9_]* *= *"\([^"]*\)".*/\1/p' "$INTEGRATION/const.py"); do
-    for file in "$INTEGRATION/strings.json" "$INTEGRATION/translations/en.json"; do
-      jq -e --arg t "$type" '.config_subentries[$t].initiate_flow.user | type == "string" and length > 0' \
-        "$file" >/dev/null 2>&1 \
-        || die "config subentry type '$type' has no config_subentries.$type.initiate_flow.user in $file"
-    done
-    info "subentry type '$type' labelled"
-  done
-}
-
-# Home Assistant installs the zip's manifest requirements under its
-# package_constraints.txt, which the tests do not apply, so a conflicting pin
-# passes the tests and then cannot install. Resolve them (nothing installed)
-# under the floor release and the newest stable release, each at its own
-# Python floor.
 core_constraints_gate() {
-  log "Gate: requirements installable on the hacs.json floor and the newest core release"
-  local newest ref py tmp out
+  local newest
   newest=$(gh api "repos/$CORE_REPO/releases/latest" --jq .tag_name) \
     || die "could not read the newest core release"
-  tmp=$(mktemp -d)
-  unzip -p "$ZIP" manifest.json | jq -r '.requirements[]' > "$tmp/requirements.in"
-  for ref in $(printf '%s\n%s\n' "$FLOOR" "$newest" | sort -uV); do
-    gh api -H "Accept: application/vnd.github.raw" \
-      "repos/$CORE_REPO/contents/homeassistant/package_constraints.txt?ref=$ref" > "$tmp/constraints.txt" \
-      || die "could not fetch core $ref package_constraints.txt"
-    py=$(gh api -H "Accept: application/vnd.github.raw" "repos/$CORE_REPO/contents/pyproject.toml?ref=$ref" \
-           | sed -nE 's/^requires-python *= *">= *([0-9.]+)".*/\1/p')
-    [ -n "$py" ] || die "no requires-python in core $ref pyproject.toml"
-    out=$(uv pip compile --no-config --quiet --python-version "$py" --python-platform linux \
-            -c "$tmp/constraints.txt" -o "$tmp/resolved.txt" "$tmp/requirements.in" 2>&1) \
-      || die "requirements in the zip's manifest.json do not resolve under core $ref (python >=$py) - fix the pin or raise the hacs.json floor:
-$out"
-    info "core $ref (python >=$py): resolves"
-  done
+  scripts/gates.sh core-constraints "$ZIP" "$FLOOR" "$newest"
 }
 
 # HACS reads only the 30 newest releases. If latest falls out of that window,
@@ -187,12 +151,8 @@ build_zip() {
 
 release_notes() {
   NOTES=$(mktemp)
-  printf '> ⚠️ **Requires Home Assistant %s**\n>\n> This pre-release requires Home Assistant %s or newer. Older Home Assistant versions keep being offered the last release that supported them.\n\n' \
+  printf '> ⚠️ **Requires Home Assistant %s**\n>\n> This pre-release requires Home Assistant %s or newer. On an older Home Assistant it will not install.\n\n' \
     "${FLOOR%.*}" "$FLOOR" > "$NOTES"
-  cat >> "$NOTES" <<'NOTE'
-Builds older than v3.0.0 request vehicle data every 30 seconds; v3.0.0 lowered that to every 15 minutes, and v4.0.0 changed it to every 60 seconds (v4.0.1 added the gate). Current builds do not poll modern streaming vehicles at all, and fall back to 60-second polling only for vehicles that cannot use signed commands. Upgrading stops the excess polling.
-
-NOTE
 }
 
 # `::error::` makes GitHub Actions show the line as the run's error.
@@ -232,7 +192,7 @@ main() {
   preflight
   determine_version
   skip_if_unchanged
-  subentry_translations_gate
+  scripts/gates.sh subentry-translations
   [ "$PUBLISH" != 1 ] || release_window_guard
   test_gate
   build_zip

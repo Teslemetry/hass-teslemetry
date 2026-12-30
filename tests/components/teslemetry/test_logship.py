@@ -1,4 +1,4 @@
-"""Test the opt-in ClickStack log shipping (HACS-only)."""
+"""Test the opt-in Teslemetry log shipping (HACS-only)."""
 
 from collections.abc import AsyncGenerator
 import logging
@@ -323,7 +323,7 @@ async def test_acquire_failure_warns_and_does_not_poison_refcount(
     ):
         await log_shipper.async_acquire()
 
-    assert "ClickStack log shipping failed to start" in caplog.text
+    assert "Teslemetry log shipping failed to start" in caplog.text
     assert log_shipper._refcount == 0
     assert not log_shipper._attached
     assert not _reaches_handler(log_shipper, LIBRARY_LOGGER)
@@ -357,7 +357,7 @@ async def test_export_task_death_warns(
             log_shipper._task = None
             log_shipper.async_release()
 
-    assert "ClickStack log shipping stopped unexpectedly" in caplog.text
+    assert "Teslemetry log shipping stopped unexpectedly" in caplog.text
 
 
 async def test_transient_acquire_failure_then_reload_reattaches(

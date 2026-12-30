@@ -1,8 +1,8 @@
-"""Opt-in ClickStack log shipping for the Teslemetry HACS integration.
+"""Opt-in Teslemetry log shipping for the Teslemetry HACS integration.
 
 HACS-only: this module must never ride an upstream home-assistant/core PR.
 It ships debug logs from this integration and its two support libraries to
-Teslemetry's ClickStack so command/connection issues can be diagnosed
+Teslemetry so command/connection issues can be diagnosed
 without users pasting log files.
 """
 
@@ -26,8 +26,7 @@ OTLP_ENDPOINT = "https://otel.teslemetry.com/v1/logs"
 CONF_SHIP_LOGS_TO_CLICKSTACK = "ship_logs_to_clickstack"
 
 # Shared public ingestion key, already shipped in the Teslemetry web app's
-# browser bundle. Not a per-user secret: ClickStack ingest checks it by
-# string equality only, so reusing it needs no server-side change.
+# browser bundle. Not a per-user secret.
 INGEST_KEY = "8f40841f-391a-4bfd-970a-b33f5fe0c2e1"
 
 # Privacy hard line: only the integration's own logger and these two library
@@ -183,7 +182,7 @@ class TeslemetryLogShipper:
                 self._resource_attrs = await self._async_build_resource_attrs()
             except Exception:
                 _LOGGER.warning(
-                    "ClickStack log shipping failed to start, will retry on next setup"
+                    "Teslemetry log shipping failed to start, will retry on next setup"
                 )
                 raise
             # The integration logs through its package name, which is
@@ -230,7 +229,7 @@ class TeslemetryLogShipper:
         """Warn if the export loop stopped without being released."""
         if task.cancelled() or (exc := task.exception()) is None:
             return
-        _LOGGER.warning("ClickStack log shipping stopped unexpectedly: %s", exc)
+        _LOGGER.warning("Teslemetry log shipping stopped unexpectedly: %s", exc)
 
     async def _async_build_resource_attrs(self) -> dict[str, Any]:
         """Collect resource attributes shipped with every batch."""
