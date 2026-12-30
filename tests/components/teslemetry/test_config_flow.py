@@ -735,7 +735,7 @@ async def test_reconfigure_oauth_error_recovery(
 async def test_options_flow_ship_logs_opt_in(
     hass: HomeAssistant,
 ) -> None:
-    """Test enabling the durable ClickStack log-shipping opt-in via options."""
+    """Test enabling the durable Teslemetry log-shipping opt-in via options."""
     mock_entry = await setup_platform(hass, [])
 
     result = await hass.config_entries.options.async_init(mock_entry.entry_id)

@@ -5,7 +5,6 @@ on:
   push:
     branches:
       - "main"
-      - "release-*"
   pull_request:
 
 concurrency:
@@ -91,6 +90,9 @@ jobs:
           . venv/bin/activate
           python scripts/translations.py --check
 
+      - name: "Config subentry types are labelled"
+        run: scripts/gates.sh subentry-translations
+
       - name: "Pytest"
         run: |
           . venv/bin/activate
@@ -102,6 +104,13 @@ jobs:
           scripts/build.sh 0.0.0 "$RUNNER_TEMP/teslemetry.zip"
           mkdir -p "$RUNNER_TEMP/built/custom_components/teslemetry"
           unzip -q "$RUNNER_TEMP/teslemetry.zip" -d "$RUNNER_TEMP/built/custom_components/teslemetry"
+
+      # Only the floor, so a new Home Assistant release cannot fail an
+      # unrelated pull request. release.sh also checks the newest.
+      - name: "Requirements resolve on the oldest supported Home Assistant"
+        env:
+          GH_TOKEN: "${{ github.token }}"
+        run: scripts/gates.sh core-constraints "$RUNNER_TEMP/teslemetry.zip" "$(jq -r .homeassistant hacs.json)"
 
       - name: "Smoke test the zip"
         run: |

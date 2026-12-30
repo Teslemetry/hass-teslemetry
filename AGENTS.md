@@ -18,7 +18,7 @@ Edit `strings.json`, never `translations/en.json`; run `scripts/translations.py`
 
 ## Home Assistant floor
 
-`hacs.json` `homeassistant` is the oldest Home Assistant release the zip supports. `requirements_test.txt` pins `pytest-homeassistant` to the same release, which pins `homeassistant`, so the tests run on exactly the floor. Move both together; CI and `release.sh` fail when they differ. CI also runs the tests on the newest release; that job reports and never blocks a merge. Users on an older Home Assistant keep being offered the last release that supported them.
+`hacs.json` `homeassistant` is the oldest Home Assistant release the zip supports. `requirements_test.txt` pins `pytest-homeassistant` to the same release, which pins `homeassistant`, so the tests run on exactly the floor. Move both together; CI and `release.sh` fail when they differ. CI also runs the tests on the newest release; that job reports and never blocks a merge. On an older Home Assistant the newest release is still offered but refuses to install; only a person can pick an older one.
 
 The integration may only use core API the floor release has. Bridge newer API inside the integration; never depend on unreleased core code. Raise the floor only when something needs or benefits from it.
 
@@ -41,7 +41,7 @@ The release zip vendors `tesla-fleet-api` (`scripts/vendor.py`), so library bump
 
 `tesla-protocol` cannot be vendored, so it stays a shared requirement and must stay backward compatible (additive only) within a major. A breaking `tesla-protocol` major needs a coordinated core bump of Tesla Fleet and Tessie.
 
-Branches: PRs merge into `main`. A `release-<version>` branch is cut from a promoted tag only for a hotfix, tagged `v<date>.N`, and the fix also lands on `main`. Unfinished features ship dark behind Labs `preview_features` or are not merged.
+Branches: PRs merge into `main`. Unfinished features ship dark behind Labs `preview_features` or are not merged.
 
 ## Fixes shared with core
 
@@ -53,7 +53,7 @@ Conventions: HA coding conventions, f-strings, type hints, American English, sen
 
 Code commented `HACS-only`, and the `version` and `issue_tracker` keys of `manifest.json`, exist only here, and its `report_issue_url` points at this repository; keep all of these when porting a core change.
 
-Config entry `version`/`minor_version` only ever go forward. A user who returns to core must find an entry version core can migrate.
+Never raise the config entry `version` above core's: core refuses to load a higher one, so a user could not return to core. `minor_version` may go ahead of core's, and neither ever goes down.
 
 ## Maintaining this file
 
