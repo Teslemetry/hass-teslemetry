@@ -25,6 +25,37 @@ jobs:
           category: "integration"
           comment: "false"
 
+  # A newer Home Assistant can break the integration before the floor moves.
+  # This job shows that and is allowed to fail.
+  newest:
+    name: "Newest Home Assistant (does not block)"
+    runs-on: "ubuntu-latest"
+    continue-on-error: true
+    steps:
+      - uses: "actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0" # v7.0.0
+        with:
+          persist-credentials: false
+
+      - uses: "astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39" # v8.2.0
+        with:
+          enable-cache: false
+
+      - name: "Install dependencies"
+        # An exact version, so a conflict fails here instead of resolving to an
+        # older release.
+        run: |
+          latest=$(curl -fsSL https://pypi.org/pypi/pytest-homeassistant/json | jq -r .info.version)
+          uv venv venv --python "$(cat .python-version)"
+          . venv/bin/activate
+          uv pip install "pytest-homeassistant[bluetooth]==$latest" \
+            $(jq -r '.requirements[]' custom_components/teslemetry/manifest.json)
+          python -c "import homeassistant.const as c; print('Home Assistant', c.__version__)"
+
+      - name: "Pytest"
+        run: |
+          . venv/bin/activate
+          python -m pytest -n auto tests
+
   test:
     name: "Lint and test"
     runs-on: "ubuntu-latest"

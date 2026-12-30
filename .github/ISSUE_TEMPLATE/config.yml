@@ -1,17 +1,8 @@
-blank_issues_enabled: false
+blank_issues_enabled: true
 contact_links:
-  - name: Report a bug with the UI, Frontend or Dashboards
-    url: https://github.com/home-assistant/frontend/issues
-    about: This is the issue tracker for our backend. Please report issues with the UI in the frontend repository.
-  - name: Report incorrect or missing information on our website
-    url: https://github.com/home-assistant/home-assistant.io/issues
-    about: Our documentation has its own issue tracker. Please report issues with the website there.
-  - name: I have a question or need support
-    url: https://www.home-assistant.io/help
-    about: We use GitHub for tracking bugs, check our website for resources on getting help.
-  - name: Feature Request
-    url: https://github.com/orgs/home-assistant/discussions
-    about: Please use this link to request new features or enhancements to existing features.
-  - name: I'm unsure where to go
-    url: https://www.home-assistant.io/join-chat
-    about: If you are unsure where to go, then joining our chat is recommended; Just ask!
+  - name: Read the documentation
+    url: https://teslemetry.com/docs/home-assistant/features
+    about: Setup and features of the Teslemetry integration.
+  - name: Ask a question
+    url: https://discord.gg/7wZwHaZbWD
+    about: Get help on the Teslemetry Discord.
