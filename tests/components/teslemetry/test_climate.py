@@ -6,14 +6,11 @@ from unittest.mock import AsyncMock, _Call, call, patch
 import pytest
 from pytest_homeassistant.common import mock_restore_cache_with_extra_data
 from syrupy.assertion import SnapshotAssertion
-from syrupy.filters import props
 from tesla_fleet_api.const import CabinOverheatProtectionTemp
 from tesla_fleet_api.exceptions import InvalidCommand
 from teslemetry_stream import Signal
 
 from homeassistant.components.climate import (
-    ATTR_PRESET_MODE,
-    ATTR_TEMPERATURE,
     DATA_COMPONENT,
     DOMAIN as CLIMATE_DOMAIN,
     ClimateEntityFeature,
@@ -23,10 +20,10 @@ from homeassistant.components.climate import (
     HVACMode,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
+    TargetKey,
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant, State
@@ -55,30 +52,6 @@ from .const import (
 VIN = "LRW3F7EK4NC700000"
 
 
-@pytest.fixture
-def snapshot(snapshot: SnapshotAssertion) -> SnapshotAssertion:
-    """Leave temperature_unit out of snapshots.
-
-    Home Assistant releases disagree on whether it is a state or a capability
-    attribute, so tests assert its value with assert_celsius instead.
-    """
-    return snapshot.with_defaults(exclude=props("temperature_unit"))
-
-
-def assert_celsius(hass: HomeAssistant, *entity_ids: str) -> None:
-    """Assert the climate entities report Celsius."""
-    for entity_id in entity_ids:
-        state = hass.states.get(entity_id)
-        assert state.attributes["temperature_unit"] == UnitOfTemperature.CELSIUS
-
-
-RESTORED_ENTITIES = (
-    "climate.test_climate",
-    "climate.test_cabin_overheat_protection",
-)
-CLIMATE_ENTITIES = (*RESTORED_ENTITIES, "climate.test_passenger_climate")
-
-
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_climate(
     hass: HomeAssistant,
@@ -91,7 +64,6 @@ async def test_climate(
     entry = await setup_platform(hass, [Platform.CLIMATE])
 
     assert_entities(hass, entry.entry_id, entity_registry, snapshot)
-    assert_celsius(hass, *CLIMATE_ENTITIES)
 
     entity_id = "climate.test_climate"
 
@@ -100,14 +72,14 @@ async def test_climate(
         CLIMATE_DOMAIN,
         ClimateService.SET_TEMPERATURE,
         {
-            ATTR_ENTITY_ID: [entity_id],
+            TargetKey.ENTITY_ID: [entity_id],
             ClimateServiceArgument.TEMPERATURE: 20,
             ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT_COOL,
         },
         blocking=True,
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TEMPERATURE] == 20
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20
     assert state.state == HVACMode.HEAT_COOL
 
     # Set Temp
@@ -115,40 +87,40 @@ async def test_climate(
         CLIMATE_DOMAIN,
         ClimateService.SET_TEMPERATURE,
         {
-            ATTR_ENTITY_ID: [entity_id],
+            TargetKey.ENTITY_ID: [entity_id],
             ClimateServiceArgument.TEMPERATURE: 21,
         },
         blocking=True,
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TEMPERATURE] == 21
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21
 
     # Set Preset
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         ClimateService.SET_PRESET_MODE,
-        {ATTR_ENTITY_ID: [entity_id], ClimateServiceArgument.PRESET_MODE: "keep"},
+        {TargetKey.ENTITY_ID: [entity_id], ClimateServiceArgument.PRESET_MODE: "keep"},
         blocking=True,
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_PRESET_MODE] == "keep"
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "keep"
 
     # Set Preset
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         ClimateService.SET_PRESET_MODE,
-        {ATTR_ENTITY_ID: [entity_id], ClimateServiceArgument.PRESET_MODE: "off"},
+        {TargetKey.ENTITY_ID: [entity_id], ClimateServiceArgument.PRESET_MODE: "off"},
         blocking=True,
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_PRESET_MODE] == "off"
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "off"
 
     # Turn Off
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         ClimateService.SET_HVAC_MODE,
         {
-            ATTR_ENTITY_ID: [entity_id],
+            TargetKey.ENTITY_ID: [entity_id],
             ClimateServiceArgument.HVAC_MODE: HVACMode.OFF,
         },
         blocking=True,
@@ -163,14 +135,14 @@ async def test_climate(
         CLIMATE_DOMAIN,
         ClimateService.SET_TEMPERATURE,
         {
-            ATTR_ENTITY_ID: [entity_id],
+            TargetKey.ENTITY_ID: [entity_id],
             ClimateServiceArgument.TEMPERATURE: 30,
             ClimateServiceArgument.HVAC_MODE: HVACMode.FAN_ONLY,
         },
         blocking=True,
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TEMPERATURE] == 30
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 30
     assert state.state == HVACMode.FAN_ONLY
 
     # Set Temp Medium
@@ -178,32 +150,32 @@ async def test_climate(
         CLIMATE_DOMAIN,
         ClimateService.SET_TEMPERATURE,
         {
-            ATTR_ENTITY_ID: [entity_id],
+            TargetKey.ENTITY_ID: [entity_id],
             ClimateServiceArgument.TEMPERATURE: 35,
         },
         blocking=True,
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TEMPERATURE] == 35
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 35
 
     # Set Temp High
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         ClimateService.SET_TEMPERATURE,
         {
-            ATTR_ENTITY_ID: [entity_id],
+            TargetKey.ENTITY_ID: [entity_id],
             ClimateServiceArgument.TEMPERATURE: 40,
         },
         blocking=True,
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TEMPERATURE] == 40
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 40
 
     # Turn Off
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         ClimateService.TURN_OFF,
-        {ATTR_ENTITY_ID: [entity_id]},
+        {TargetKey.ENTITY_ID: [entity_id]},
         blocking=True,
     )
     state = hass.states.get(entity_id)
@@ -213,25 +185,25 @@ async def test_climate(
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         ClimateService.TURN_ON,
-        {ATTR_ENTITY_ID: [entity_id]},
+        {TargetKey.ENTITY_ID: [entity_id]},
         blocking=True,
     )
     state = hass.states.get(entity_id)
     assert state.state == HVACMode.COOL
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TEMPERATURE] == 40
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 40
     assert state.state == HVACMode.COOL
 
     # Set Temp between levels snaps to the nearest level
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         ClimateService.SET_TEMPERATURE,
-        {ATTR_ENTITY_ID: [entity_id], ClimateServiceArgument.TEMPERATURE: 34},
+        {TargetKey.ENTITY_ID: [entity_id], ClimateServiceArgument.TEMPERATURE: 34},
         blocking=True,
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TEMPERATURE] == 35
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 35
 
 
 @pytest.mark.parametrize(
@@ -261,7 +233,7 @@ async def test_cop_set_temperature_fahrenheit(
             CLIMATE_DOMAIN,
             ClimateService.SET_TEMPERATURE,
             {
-                ATTR_ENTITY_ID: [entity_id],
+                TargetKey.ENTITY_ID: [entity_id],
                 ClimateServiceArgument.TEMPERATURE: temperature,
             },
             blocking=True,
@@ -282,7 +254,6 @@ async def test_climate_alt(
     mock_vehicle_data.return_value = VEHICLE_DATA_ALT
     entry = await setup_platform(hass, [Platform.CLIMATE])
     assert_entities(hass, entry.entry_id, entity_registry, snapshot)
-    assert_celsius(hass, *CLIMATE_ENTITIES)
 
 
 async def test_climate_state_unknown(
@@ -335,7 +306,9 @@ async def test_climate_polling_keeper_mode(
     await setup_platform(hass, [Platform.CLIMATE])
 
     assert (
-        hass.states.get("climate.test_climate").attributes[ATTR_PRESET_MODE]
+        hass.states.get("climate.test_climate").attributes[
+            ClimateEntityStateAttribute.PRESET_MODE
+        ]
         == preset_mode
     )
 
@@ -356,7 +329,7 @@ async def test_invalid_error(hass: HomeAssistant, snapshot: SnapshotAssertion) -
         await hass.services.async_call(
             CLIMATE_DOMAIN,
             ClimateService.TURN_ON,
-            {ATTR_ENTITY_ID: [entity_id]},
+            {TargetKey.ENTITY_ID: [entity_id]},
             blocking=True,
         )
     mock_on.assert_called_once()
@@ -380,7 +353,7 @@ async def test_errors(hass: HomeAssistant, response: str) -> None:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
             ClimateService.TURN_ON,
-            {ATTR_ENTITY_ID: [entity_id]},
+            {TargetKey.ENTITY_ID: [entity_id]},
             blocking=True,
         )
     mock_on.assert_called_once()
@@ -400,7 +373,7 @@ async def test_ignored_error(
         await hass.services.async_call(
             CLIMATE_DOMAIN,
             ClimateService.TURN_ON,
-            {ATTR_ENTITY_ID: [entity_id]},
+            {TargetKey.ENTITY_ID: [entity_id]},
             blocking=True,
         )
         mock_on.assert_called_once()
@@ -430,7 +403,7 @@ async def test_climate_noscope(
             CLIMATE_DOMAIN,
             ClimateService.SET_HVAC_MODE,
             {
-                ATTR_ENTITY_ID: [entity_id],
+                TargetKey.ENTITY_ID: [entity_id],
                 ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT_COOL,
             },
             blocking=True,
@@ -440,7 +413,7 @@ async def test_climate_noscope(
         await hass.services.async_call(
             CLIMATE_DOMAIN,
             ClimateService.SET_TEMPERATURE,
-            {ATTR_ENTITY_ID: [entity_id], ClimateServiceArgument.TEMPERATURE: 20},
+            {TargetKey.ENTITY_ID: [entity_id], ClimateServiceArgument.TEMPERATURE: 20},
             blocking=True,
         )
 
@@ -480,14 +453,31 @@ async def test_select_streaming(
     assert hass.states.get("climate.test_climate") == snapshot(
         name="climate.test_climate LHD"
     )
-    assert_celsius(hass, "climate.test_climate")
 
     await reload_platform(hass, entry, [Platform.CLIMATE])
 
     # Assert the entities restored their values
-    for entity_id in RESTORED_ENTITIES:
+    for entity_id in (
+        "climate.test_climate",
+        "climate.test_cabin_overheat_protection",
+    ):
         assert hass.states.get(entity_id) == snapshot(name=entity_id)
-    assert_celsius(hass, *RESTORED_ENTITIES)
+
+
+STORED_CLIMATE = {
+    "native_current_temperature": 21.0,
+    "native_target_temperature": 22.0,
+    "native_target_temperature_high": None,
+    "native_target_temperature_low": None,
+    "native_temperature_unit": UnitOfTemperature.CELSIUS,
+}
+STORED_COP = {
+    "native_current_temperature": 21.0,
+    "native_target_temperature": 35.0,
+    "native_target_temperature_high": None,
+    "native_target_temperature_low": None,
+    "native_temperature_unit": UnitOfTemperature.CELSIUS,
+}
 
 
 @pytest.mark.parametrize(
@@ -506,7 +496,9 @@ async def test_select_streaming(
             {
                 ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 70,
                 ClimateEntityStateAttribute.TARGET_TEMPERATURE: 72,
-                "temperature_unit": (UnitOfTemperature.FAHRENHEIT),
+                ClimateEntityStateAttribute.TEMPERATURE_UNIT: (
+                    UnitOfTemperature.FAHRENHEIT
+                ),
             },
             None,
             (21.111, 22.222),
@@ -519,7 +511,9 @@ async def test_select_streaming(
             {
                 ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 70,
                 ClimateEntityStateAttribute.TARGET_TEMPERATURE: 72,
-                "temperature_unit": (UnitOfTemperature.FAHRENHEIT),
+                ClimateEntityStateAttribute.TEMPERATURE_UNIT: (
+                    UnitOfTemperature.FAHRENHEIT
+                ),
             },
             None,
             (21.111, 22.222),
@@ -532,7 +526,9 @@ async def test_select_streaming(
             {
                 ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 21,
                 ClimateEntityStateAttribute.TARGET_TEMPERATURE: 22,
-                "temperature_unit": (UnitOfTemperature.CELSIUS),
+                ClimateEntityStateAttribute.TEMPERATURE_UNIT: (
+                    UnitOfTemperature.CELSIUS
+                ),
             },
             None,
             (21.0, 22.0),
@@ -557,7 +553,7 @@ async def test_select_streaming(
             {
                 ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 70,
                 ClimateEntityStateAttribute.TARGET_TEMPERATURE: 72,
-                "temperature_unit": "invalid",
+                ClimateEntityStateAttribute.TEMPERATURE_UNIT: "invalid",
             },
             None,
             (None, None),
@@ -570,7 +566,9 @@ async def test_select_streaming(
             {
                 ClimateEntityStateAttribute.CURRENT_TEMPERATURE: None,
                 ClimateEntityStateAttribute.TARGET_TEMPERATURE: None,
-                "temperature_unit": (UnitOfTemperature.FAHRENHEIT),
+                ClimateEntityStateAttribute.TEMPERATURE_UNIT: (
+                    UnitOfTemperature.FAHRENHEIT
+                ),
             },
             None,
             (None, None),
@@ -578,12 +576,26 @@ async def test_select_streaming(
             id="climate_none_values",
         ),
         pytest.param(
+            "climate.test_climate",
+            US_CUSTOMARY_SYSTEM,
+            {
+                ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 100,
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE: 100,
+            },
+            STORED_CLIMATE,
+            (21.0, 22.0),
+            (70.0, 71.5),
+            id="climate_extra_data_on_us_customary",
+        ),
+        pytest.param(
             "climate.test_cabin_overheat_protection",
             US_CUSTOMARY_SYSTEM,
             {
                 ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 72,
                 ClimateEntityStateAttribute.TARGET_TEMPERATURE: 95,
-                "temperature_unit": (UnitOfTemperature.FAHRENHEIT),
+                ClimateEntityStateAttribute.TEMPERATURE_UNIT: (
+                    UnitOfTemperature.FAHRENHEIT
+                ),
             },
             None,
             (22.222, 35.0),
@@ -596,7 +608,9 @@ async def test_select_streaming(
             {
                 ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 72,
                 ClimateEntityStateAttribute.TARGET_TEMPERATURE: 95,
-                "temperature_unit": (UnitOfTemperature.FAHRENHEIT),
+                ClimateEntityStateAttribute.TEMPERATURE_UNIT: (
+                    UnitOfTemperature.FAHRENHEIT
+                ),
             },
             None,
             (22.222, 35.0),
@@ -614,6 +628,18 @@ async def test_select_streaming(
             (22.222, 35.0),
             (72, 95),
             id="cop_legacy_on_us_customary",
+        ),
+        pytest.param(
+            "climate.test_cabin_overheat_protection",
+            US_CUSTOMARY_SYSTEM,
+            {
+                ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 100,
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE: 100,
+            },
+            STORED_COP,
+            (21.0, 35.0),
+            (70, 95),
+            id="cop_extra_data_on_us_customary",
         ),
     ],
 )
@@ -641,8 +667,8 @@ async def test_streaming_restore_temperature_unit(
 
     entity = hass.data[DATA_COMPONENT].get_entity(entity_id)
     assert (
-        entity.current_temperature,
-        entity.target_temperature,
+        entity.native_current_temperature,
+        entity.native_target_temperature,
     ) == pytest.approx(expected_native, abs=1e-3)
     state = hass.states.get(entity_id)
     assert (
@@ -689,7 +715,9 @@ async def test_cabin_overheat_protection_streaming_features(
     await setup_platform(hass, [Platform.CLIMATE])
 
     state = hass.states.get("climate.test_cabin_overheat_protection")
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == supported_features
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == supported_features
+    )
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -715,11 +743,16 @@ async def test_cabin_overheat_protection_streaming_set_temperature(
         await hass.services.async_call(
             CLIMATE_DOMAIN,
             ClimateService.SET_TEMPERATURE,
-            {ATTR_ENTITY_ID: [entity_id], ClimateServiceArgument.TEMPERATURE: 35},
+            {TargetKey.ENTITY_ID: [entity_id], ClimateServiceArgument.TEMPERATURE: 35},
             blocking=True,
         )
     mock_set_cop_temp.assert_called_once_with(CabinOverheatProtectionTemp.MEDIUM)
-    assert hass.states.get(entity_id).attributes[ATTR_TEMPERATURE] == 35
+    assert (
+        hass.states.get(entity_id).attributes[
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE
+        ]
+        == 35
+    )
 
 
 @pytest.mark.parametrize(
@@ -757,7 +790,10 @@ async def test_climate_streaming_drive_side(
     await hass.async_block_till_done()
 
     state = hass.states.get("climate.test_climate")
-    assert state.attributes[ATTR_TEMPERATURE] == target_temperature
+    assert (
+        state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE]
+        == target_temperature
+    )
 
 
 @pytest.mark.parametrize(
@@ -859,9 +895,14 @@ async def test_passenger_climate_streaming_preset(
     await hass.async_block_till_done()
 
     state = hass.states.get(PASSENGER_ENTITY_ID)
-    assert state.attributes[ATTR_PRESET_MODE] == preset_mode
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == supported_features
-    assert state.attributes.get(ATTR_TEMPERATURE) == temperature
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == preset_mode
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == supported_features
+    )
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE)
+        == temperature
+    )
 
 
 @pytest.mark.parametrize(
@@ -895,8 +936,10 @@ async def test_passenger_climate_polling_preset(
     await setup_platform(hass, [Platform.CLIMATE])
 
     state = hass.states.get(PASSENGER_ENTITY_ID)
-    assert state.attributes[ATTR_PRESET_MODE] == preset_mode
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == supported_features
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == preset_mode
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == supported_features
+    )
 
 
 @pytest.mark.parametrize(
@@ -937,7 +980,7 @@ async def test_passenger_climate_set_temperature(
             CLIMATE_DOMAIN,
             ClimateService.SET_TEMPERATURE,
             {
-                ATTR_ENTITY_ID: [PASSENGER_ENTITY_ID],
+                TargetKey.ENTITY_ID: [PASSENGER_ENTITY_ID],
                 ClimateServiceArgument.TEMPERATURE: 20,
                 **service_data,
             },
@@ -948,8 +991,8 @@ async def test_passenger_climate_set_temperature(
 
     state = hass.states.get(PASSENGER_ENTITY_ID)
     assert state.state == hvac_state
-    assert state.attributes[ATTR_TEMPERATURE] == 20
-    assert state.attributes[ATTR_PRESET_MODE] == "split"
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "split"
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -970,7 +1013,7 @@ async def test_passenger_climate_set_temperature_sync(
             CLIMATE_DOMAIN,
             ClimateService.SET_TEMPERATURE,
             {
-                ATTR_ENTITY_ID: [PASSENGER_ENTITY_ID],
+                TargetKey.ENTITY_ID: [PASSENGER_ENTITY_ID],
                 ClimateServiceArgument.TEMPERATURE: 20,
             },
             blocking=True,
@@ -1020,7 +1063,7 @@ async def test_passenger_climate_set_preset_mode(
             CLIMATE_DOMAIN,
             ClimateService.SET_PRESET_MODE,
             {
-                ATTR_ENTITY_ID: [PASSENGER_ENTITY_ID],
+                TargetKey.ENTITY_ID: [PASSENGER_ENTITY_ID],
                 ClimateServiceArgument.PRESET_MODE: preset_mode,
             },
             blocking=True,
@@ -1028,9 +1071,14 @@ async def test_passenger_climate_set_preset_mode(
     assert mock_set_temps.call_args_list == expected_calls
 
     state = hass.states.get(PASSENGER_ENTITY_ID)
-    assert state.attributes[ATTR_PRESET_MODE] == preset_mode
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == supported_features
-    assert state.attributes.get(ATTR_TEMPERATURE) == temperature
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == preset_mode
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == supported_features
+    )
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE)
+        == temperature
+    )
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -1048,7 +1096,7 @@ async def test_passenger_climate_set_preset_mode_driver_unknown(
             CLIMATE_DOMAIN,
             ClimateService.SET_PRESET_MODE,
             {
-                ATTR_ENTITY_ID: [PASSENGER_ENTITY_ID],
+                TargetKey.ENTITY_ID: [PASSENGER_ENTITY_ID],
                 ClimateServiceArgument.PRESET_MODE: "sync",
             },
             blocking=True,
@@ -1069,7 +1117,7 @@ async def test_passenger_climate_turn_on_off(hass: HomeAssistant) -> None:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
             ClimateService.TURN_OFF,
-            {ATTR_ENTITY_ID: [PASSENGER_ENTITY_ID]},
+            {TargetKey.ENTITY_ID: [PASSENGER_ENTITY_ID]},
             blocking=True,
         )
     mock_stop.assert_called_once()
@@ -1082,7 +1130,7 @@ async def test_passenger_climate_turn_on_off(hass: HomeAssistant) -> None:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
             ClimateService.TURN_ON,
-            {ATTR_ENTITY_ID: [PASSENGER_ENTITY_ID]},
+            {TargetKey.ENTITY_ID: [PASSENGER_ENTITY_ID]},
             blocking=True,
         )
     mock_start.assert_called_once()
@@ -1117,7 +1165,7 @@ async def test_climate_streaming_set_temperature_passenger(
                 CLIMATE_DOMAIN,
                 ClimateService.SET_TEMPERATURE,
                 {
-                    ATTR_ENTITY_ID: ["climate.test_climate"],
+                    TargetKey.ENTITY_ID: ["climate.test_climate"],
                     ClimateServiceArgument.TEMPERATURE: temperature,
                 },
                 blocking=True,
@@ -1161,7 +1209,7 @@ async def test_climate_polling_set_temperature_passenger(
             CLIMATE_DOMAIN,
             ClimateService.SET_TEMPERATURE,
             {
-                ATTR_ENTITY_ID: ["climate.test_climate"],
+                TargetKey.ENTITY_ID: ["climate.test_climate"],
                 ClimateServiceArgument.TEMPERATURE: 20,
             },
             blocking=True,

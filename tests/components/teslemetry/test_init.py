@@ -65,7 +65,6 @@ from custom_components.teslemetry import (
     STREAM_TOPICS,
     _async_get_rsa_key_pem,
     _get_access_token,
-    hacs_issue_registry,
 )
 from custom_components.teslemetry.const import (
     CLIENT_ID,
@@ -181,11 +180,6 @@ from .const import (
     VEHICLE_DATA_ASLEEP,
     VIN,
 )
-
-# The floor core release links issues only to config entries, not subentries, so
-# the subentry-link assertions are skipped there. HACS-only, TEMPORARY: retire
-# once the floor accepts config_subentry_id on async_create_issue.
-CORE_LINKS_ISSUES_TO_SUBENTRIES = hacs_issue_registry._CORE_HAS_SUBENTRY_ISSUES
 
 LIVE_STATUS_ENTITY_ID = "sensor.energy_site_battery_power"
 BATTERY_LEVEL_ENTITY_ID = "sensor.test_battery_level"
@@ -553,7 +547,7 @@ async def test_failing_energy_site_keeps_repairs(
 ) -> None:
     """Test the repairs of an energy site that cannot be read are kept."""
     entry = await setup_platform(hass)
-    hacs_issue_registry.async_create_issue(
+    ir.async_create_issue(
         hass,
         DOMAIN,
         issue_id(entry.entry_id, SITE_ID),
@@ -2861,10 +2855,6 @@ async def test_local_gateway_rediscovery_keeps_saved_home_address_on_unreachable
     assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is not None
 
 
-@pytest.mark.skipif(
-    not CORE_LINKS_ISSUES_TO_SUBENTRIES,
-    reason="core deletes subentry issues only from the release that links them",
-)
 async def test_gateway_repair_deleted_with_subentry(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
@@ -3508,11 +3498,10 @@ async def test_local_gateway_din_mismatch_raises_repair(
     assert issue.translation_placeholders == {"site": "Energy Site", "host": HOST}
     assert not issue.is_fixable
     assert issue.config_entry_id == entry.entry_id
-    if CORE_LINKS_ISSUES_TO_SUBENTRIES:
-        assert (
-            issue.config_subentry_id
-            == entry.get_subentries_of_type(SUBENTRY_TYPE_ENERGY_SITE)[0].subentry_id
-        )
+    assert (
+        issue.config_subentry_id
+        == entry.get_subentries_of_type(SUBENTRY_TYPE_ENERGY_SITE)[0].subentry_id
+    )
 
 
 async def test_local_gateway_din_mismatch_repair_cleared_after_match(
@@ -3690,8 +3679,7 @@ async def test_local_reads_skip_another_gateway(
     assert hass.states.get("sensor.energy_site_solar_power").state == "1.185"
     issue = issue_registry.async_get_issue(DOMAIN, MISMATCH_ISSUE_ID)
     assert issue is not None
-    if CORE_LINKS_ISSUES_TO_SUBENTRIES:
-        assert issue.config_subentry_id in entry.subentries
+    assert issue.config_subentry_id in entry.subentries
 
 
 async def test_local_gateway_mismatch_after_subentry_removed(
