@@ -868,7 +868,8 @@ class TeslemetryEnergySiteRetryCoordinator(DataUpdateCoordinator[None]):
         try:
             for read in (self.api.site_info, self.api.live_status):
                 await async_call_with_token_refresh(self.hass, self.config_entry, read)
-        except (InvalidToken, SubscriptionRequired, LoginRequired) as e:
+        # Setup also treats a permission refusal as a sign-in problem.
+        except (Forbidden, InvalidToken, SubscriptionRequired, LoginRequired) as e:
             raise ConfigEntryAuthFailed from e
         except TeslaFleetError as e:
             raise UpdateFailed(

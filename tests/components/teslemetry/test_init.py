@@ -508,10 +508,12 @@ async def test_energy_site_retry_stops_on_unload(
     assert entry.state is ConfigEntryState.NOT_LOADED
 
 
+@pytest.mark.parametrize("side_effect", [LoginRequired, Forbidden])
 async def test_energy_site_retry_starts_reauth(
     hass: HomeAssistant,
     mock_site_info: AsyncMock,
     freezer: FrozenDateTimeFactory,
+    side_effect: type[TeslaFleetError],
 ) -> None:
     """Test a sign-in that fails while retrying an energy site starts reauth."""
     mock_site_info.side_effect = BadGateway
@@ -519,7 +521,7 @@ async def test_energy_site_retry_starts_reauth(
     assert entry.state is ConfigEntryState.LOADED
     assert not _reauth_started(hass)
 
-    mock_site_info.side_effect = LoginRequired
+    mock_site_info.side_effect = side_effect
     freezer.tick(ENERGY_SITE_RETRY_MIN)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
