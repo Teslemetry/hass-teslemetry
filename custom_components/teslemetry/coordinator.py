@@ -866,10 +866,18 @@ class TeslemetryEnergySiteRetryCoordinator(DataUpdateCoordinator[None]):
     async def _async_update_data(self) -> None:
         """Make both reads setup needs, so a reload does not fail on the other."""
         try:
-            for read in (self.api.site_info, self.api.live_status):
-                await async_call_with_token_refresh(self.hass, self.config_entry, read)
-        # Setup also treats a permission refusal as a sign-in problem.
-        except (Forbidden, InvalidToken, SubscriptionRequired, LoginRequired) as e:
+            # Only a refusal of this read is a sign-in problem, as in setup: signing
+            # in reloads the entry, so asking for site_info too would never end.
+            try:
+                await async_call_with_token_refresh(
+                    self.hass, self.config_entry, self.api.live_status
+                )
+            except Forbidden as e:
+                raise ConfigEntryAuthFailed from e
+            await async_call_with_token_refresh(
+                self.hass, self.config_entry, self.api.site_info
+            )
+        except (InvalidToken, SubscriptionRequired, LoginRequired) as e:
             raise ConfigEntryAuthFailed from e
         except TeslaFleetError as e:
             raise UpdateFailed(
