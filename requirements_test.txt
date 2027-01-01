@@ -1,4 +1,4 @@
 # The Home Assistant release hacs.json names as the floor: pytest-homeassistant
 # pins that homeassistant. Bump both together.
-pytest-homeassistant[bluetooth]==2026.11.0
+pytest-homeassistant[bluetooth]==2027.1.0b0
 ruff==0.16.9

@@ -1,4 +1,4 @@
-**Teslemetry requires Home Assistant 2026.11 or newer.**
+**Teslemetry requires Home Assistant 2027.1 or newer.**
 
 # Teslemetry
 

@@ -30,7 +30,7 @@ body:
       required: true
     attributes:
       label: Which Home Assistant version are you using?
-      placeholder: "2026.12.4"
+      placeholder: "2027.1.0"
       description: >
         Shown in [Settings ⇒ About](https://my.home-assistant.io/redirect/info/).
   - type: input

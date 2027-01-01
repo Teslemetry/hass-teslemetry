@@ -91,7 +91,6 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
-from . import hacs_issue_registry
 from .const import (
     BLE_DISCONNECT_TIMEOUT,
     BLE_MIN_ABSENCE,
@@ -180,10 +179,6 @@ PLATFORMS: Final = [
 _VEHICLE_ISSUE_ID_PATTERN = re.compile(
     f"({'|'.join(map(re.escape, VEHICLE_ISSUE_LEARN_MORE))})_"
 )
-
-# HACS stable-core compat: issue helpers for the pinned core release. Rebound
-# here, not imported as ir, so the core import line every PR diff carries stays put.
-ir = hacs_issue_registry  # noqa: F811
 
 # Energy sites setup could not read, by ID, with the error each one raised.
 type _FailedSites = dict[int, tuple[EnergySite, ConfigEntryNotReady]]
